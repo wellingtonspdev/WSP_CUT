@@ -15,14 +15,14 @@ from urllib.parse import quote, urlencode, urlparse
 
 import sqlalchemy as sa
 import uvicorn
-from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import admin as admins
 from . import account, load
-from . import (accounts, ai, alerts, auth, brain, config, covers, creators, ctx, db, gdrive, jobs, live, media, posting,
-               profiles, remote, render, safe, transcribe, usage)
+from . import (accounts, ai, alerts, assistant, auth, brain, config, covers, creators, ctx, db, desktop_ops, gdrive,
+               jobs, live, media, posting, profiles, remote, render, reports, safe, transcribe, usage, voice_gateway)
 
 from . import tools as _tools  # noqa: E402
 
@@ -36,12 +36,13 @@ def _quiet(fn):
 
 app = FastAPI(title="VICE CUT AI", docs_url=None, redoc_url=None, openapi_url=None)
 WEB = config.ROOT / "web"
-OPEN = ("/api/auth/", "/pub/", "/api/public", "/auth/google/", "/auth/verify", "/brand/", "/assets/", "/healthz", "/favicon.ico", "/robots.txt", "/sitemap.xml")
+OPEN = ("/api/auth/", "/pub/", "/api/public", "/auth/google/", "/auth/verify", "/brand/", "/assets/", "/healthz", "/favicon.ico", "/robots.txt", "/sitemap.xml", "/api/internal/voice/")
 PAGES = {"/": "landing.html", "/login": "auth.html", "/signup": "auth.html", "/reset": "reset.html",
          "/privacy": "legal.html", "/terms": "legal.html", "/acceptable-use": "legal.html"}
 VIDEO_TYPES = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".ts", ".flv"}
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-       "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; "
+       "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' ws: wss:; "
+       "worker-src 'self' blob:; "
        "frame-src https://player.twitch.tv https://www.youtube-nocookie.com https://player.kick.com; "
        "frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com")
 
@@ -121,6 +122,9 @@ class Gate:
                 return m
 
         is_open = path in PAGES or any(path.startswith(p) for p in OPEN)
+        if path.startswith("/api/internal/voice/"):
+            if not voice_gateway.verify_internal_token(req.headers.get("x-voice-internal-token")):
+                return await deny(404, "Not Found")
         admin_area = path == "/admin" or path.startswith(("/admin/", "/api/admin/"))
         if config.ACCOUNTS:
             cookie = req.cookies.get(auth.COOKIE, "")
@@ -184,7 +188,7 @@ class Gate:
                         h[:] = [(k, v) for k, v in h if k.lower() not in (b"content-length", b"content-type", b"content-encoding")]
                 h += [(b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"),
                       (b"referrer-policy", b"strict-origin-when-cross-origin"), (b"content-security-policy", CSP.encode()),
-                      (b"permissions-policy", b"camera=(), microphone=(), geolocation=()")]
+                      (b"permissions-policy", b"camera=(), microphone=(self), geolocation=()")]
                 if config.HTTPS:
                     h.append((b"strict-transport-security", b"max-age=31536000; includeSubDomains"))
                 if path.startswith("/api/"):
@@ -575,13 +579,16 @@ def status(request: Request):
     from . import notices
     from . import updates
     me_ = _me(request)
+    st = accounts.settings()
     return {"user": auth.public(me_), "update": updates.latest() if me_.is_admin else None, "accounts": config.ACCOUNTS, "disk_full": load.disk_full(), "no_ffmpeg": bool(_tools.missing()), "links": {"repo": config.REPO_URL, "follow": config.FOLLOW_URL}, "ai": usage.brief(), "unread": notices.unread(),
-            "tour": not accounts.settings()["tour_done"], "cover": covers.status(None),
+            "tour": not st["tour_done"], "setup_done": bool(st.get("setup_done")), "frozen": config.FROZEN, "app_version": config.APP_VERSION, "cover": covers.status(None),
             "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) for p in accounts.PLATFORM_NAMES},
-            "gdrive": {"ready": gdrive.can_connect(), "connected": gdrive.is_connected(), "queued": gdrive.queued_for_me()},
+            "gdrive": gdrive.brief_status(),
             "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
             "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS,
-            "languages": brain.OUTPUT_LANGS, "default_lang": config.OUTPUT_LANG}
+            "languages": brain.OUTPUT_LANGS, "default_lang": config.OUTPUT_LANG,
+            "voice": {"enabled": config.VOICE_ENABLED, "write_tools": config.VOICE_WRITE_TOOLS,
+                      "ui_enabled": bool(st.get("voice_assistant_enabled", True))}}
 
 
 # ================================================================ videos
@@ -677,7 +684,7 @@ def sync(v: str = ""):
     from . import notices
     return {"v": token, "jobs": [jobs.public(j) for j in jobs.list_jobs()], "creators": _creator_rows(),
             "accounts": accounts.list_accounts(),
-            "gdrive": {"ready": gdrive.can_connect(), "connected": gdrive.is_connected(), "queued": gdrive.queued_for_me()},
+            "gdrive": gdrive.brief_status(),
             "ai": usage.brief(), "unread": notices.unread()}
 
 
@@ -1352,6 +1359,34 @@ def overview():
     return posting.overview()
 
 
+@app.get("/api/views")
+def views_analytics(
+    days: int = 14,
+    platform: str = "",
+    format: str = "",
+    creator: str = "",
+    start_day: str = "",
+    end_day: str = "",
+    mode: str = "posted",
+):
+    return posting.views_series(
+        days=days,
+        platform=platform,
+        fmt=format,
+        creator=creator,
+        start_day=start_day,
+        end_day=end_day,
+        mode=mode,
+    )
+
+
+@app.post("/api/views/refresh")
+def views_refresh(body: dict = Body(default={})):
+    _throttle("viewsref:" + ctx.uid(), 20, 600)
+    days = int((body.get("days") if isinstance(body, dict) else None) or 30)
+    return posting.refresh_all_views(days=days)
+
+
 @app.get("/api/settings")
 def get_settings():
     return accounts.public_settings()
@@ -1392,6 +1427,8 @@ def put_queue_config(body: dict = Body(...)):
         cfg_patch = dict(accounts.QUEUE_DEFAULTS)
     else:
         cfg_patch = {k: b[k] for k in accounts.QUEUE_DEFAULTS if k in b}
+    if "hype_first" in b and preset:
+        cfg_patch["hype_first"] = bool(b["hype_first"])
     try:
         patch: dict = {"queue_cfg": cfg_patch}
         if isinstance(b.get("platform_prefs"), dict):
@@ -1418,6 +1455,378 @@ def post_queue_boost(body: dict = Body(...)):
     except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e))
     return {**posting.queue_summary(), "boost": res}
+
+
+@app.get("/api/calendar")
+def get_calendar(month: str = "", platform: str = "all", creator: str = ""):
+    return posting.calendar_data(month=month, platform=platform, creator=creator)
+
+
+@app.get("/api/calendar/day")
+def get_calendar_day(date: str = "", platform: str = "all", creator: str = ""):
+    try:
+        return posting.calendar_day(date, platform=platform, creator=creator)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/calendar/simulate")
+def post_calendar_simulate(body: dict = Body(default={})):
+    return posting.simulate_pacing(body if isinstance(body, dict) else {})
+
+
+@app.post("/api/posts/{pid}/expedite")
+def post_expedite(pid: str):
+    try:
+        return posting.expedite_post(pid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# ================================================================ daily operational reports
+@app.get("/api/reports")
+def get_reports(limit: int = 30):
+    return reports.list_reports(limit=limit)
+
+
+@app.get("/api/reports/{day}")
+def get_report_day(day: str, refresh: int = 0):
+    try:
+        return reports.get_report(day, refresh=bool(refresh))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/reports/{day}/generate")
+def post_report_generate(day: str, body: dict = Body(default={})):
+    b = body if isinstance(body, dict) else {}
+    try:
+        return reports.build_report(day, with_ai=bool(b.get("with_ai", True)), save=True)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/reports/{day}/deliver")
+def post_report_deliver(day: str):
+    try:
+        return reports.deliver(day)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# ================================================================ voice assistant & YouTube restriction inspection
+@app.get("/api/assistant/snapshot")
+def assistant_snapshot():
+    return assistant.build_snapshot()
+
+
+@app.post("/api/assistant/ask")
+def assistant_ask(body: dict = Body(...)):
+    _throttle("vask:" + ctx.uid(), 60, 600)
+    b = body if isinstance(body, dict) else {}
+    try:
+        return assistant.ask(
+            str(b.get("question") or ""),
+            history=b.get("history") if isinstance(b.get("history"), list) else None,
+            force_ai=bool(b.get("force_ai")),
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/assistant/audio")
+def assistant_audio(file: UploadFile = File(...), history: str = Form("[]")):
+    _throttle("vaud:" + ctx.uid(), 30, 600)
+    raw = file.file.read(15 * 1024 * 1024 + 1)
+    ext = (Path(file.filename or "voice.webm").suffix or ".webm").lstrip(".")
+    try:
+        hist_list = json.loads(history or "[]")
+    except ValueError:
+        hist_list = []
+    try:
+        transcript = assistant.transcribe_audio_bytes(raw, ext=ext)
+        if not transcript:
+            return {"transcript": "", "reply": "Não consegui ouvir sua pergunta. Fale mais perto do microfone ou digite abaixo.",
+                    "speech": "Não consegui ouvir sua pergunta.", "cards": [], "model": "stt", "ms": 0}
+        res = assistant.ask(transcript, history=hist_list if isinstance(hist_list, list) else None)
+        return {**res, "transcript": transcript}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"Erro ao transcrever voz: {safe.friendly(e, 180)}")
+
+
+# ================================================================ Pipecat streaming voice gateway & bridge
+def _ws_origin_ok(ws: WebSocket) -> bool:
+    sec = (ws.headers.get("sec-fetch-site") or "").lower()
+    if sec == "same-origin":
+        return True
+    origin = (ws.headers.get("origin") or "").rstrip("/").lower()
+    host = (ws.headers.get("host") or "").lower()
+    fwd_host = (ws.headers.get("x-forwarded-host") or "").split(",")[0].strip().lower() if config.env("PEAKCUT_TRUST_PROXY") else ""
+    if not origin:
+        return not config.ACCOUNTS and _own_address(fwd_host or host)
+    netloc = urlparse(origin).netloc.lower()
+    if netloc and netloc in (host, fwd_host):
+        return True
+    pub_netloc = urlparse(config.PUBLIC_URL).netloc.lower()
+    if netloc and pub_netloc and netloc == pub_netloc:
+        return True
+    t_url = (remote._read_saved_tunnel() or "").rstrip("/").lower()
+    t_netloc = urlparse(t_url).netloc.lower() if t_url else ""
+    return bool(netloc and t_netloc and netloc == t_netloc)
+
+
+def _voice_ws_upstream_url() -> str:
+    base = config.VOICE_URL
+    if base.startswith("https://"):
+        return "wss://" + base[8:] + "/ws"
+    if base.startswith("http://"):
+        return "ws://" + base[7:] + "/ws"
+    return base + "/ws"
+
+
+def _require_internal_voice(request: Request) -> str:
+    if not voice_gateway.verify_internal_token(request.headers.get("x-voice-internal-token")):
+        raise HTTPException(404)
+    return str(request.headers.get("x-voice-user-id") or "").strip()
+
+
+@app.post("/api/voice/session")
+def voice_create_session(request: Request):
+    if not config.VOICE_ENABLED:
+        return {"enabled": False, "reason": "disabled"}
+    me_ = _me(request)
+    _need_verified()
+    if not accounts.settings().get("voice_assistant_enabled", True):
+        return {"enabled": False, "reason": "disabled_by_user"}
+    _throttle("vsess:" + me_.id, 12, 300)
+    import httpx as _httpx
+    try:
+        r = _httpx.get(config.VOICE_URL + "/healthz", timeout=1.8)
+        if r.status_code != 200:
+            raise HTTPException(503, "Serviço de voz em tempo real indisponível.")
+    except _httpx.HTTPError:
+        raise HTTPException(503, "Serviço de voz em tempo real offline. Usando modo fallback.")
+    try:
+        ip = request.client.host if request.client else ""
+        ua = request.headers.get("user-agent") or ""
+        tok = voice_gateway.create_ticket(me_.id, is_admin=bool(me_.is_admin), ip=ip, user_agent=ua)
+    except RuntimeError as e:
+        raise HTTPException(429, str(e))
+    return {"enabled": True, "ws_url": "/api/voice/ws", **tok}
+
+
+@app.websocket("/api/voice/ws")
+async def voice_ws_bridge(websocket: WebSocket):
+    import asyncio
+    import websockets
+
+    if not config.VOICE_ENABLED:
+        await websocket.close(code=1013, reason="Voice disabled")
+        return
+    if not _ws_origin_ok(websocket):
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
+    ticket = websocket.query_params.get("ticket", "")
+    ws_ip = websocket.client.host if websocket.client else ""
+    ws_ua = websocket.headers.get("user-agent") or ""
+    info = voice_gateway.consume_ticket(ticket, ip=ws_ip, user_agent=ws_ua)
+    if not info:
+        await websocket.close(code=1008, reason="Invalid or expired ticket")
+        return
+    uid, sid = info["uid"], info["session_id"]
+    if config.ACCOUNTS:
+        u = await run_in_threadpool(auth.get_user, uid)
+        if not u or u.disabled or not auth.is_verified(uid):
+            await websocket.close(code=1008, reason="Account not allowed")
+            return
+    if not voice_gateway.acquire_session(uid, sid):
+        await websocket.close(code=1013, reason="Too many active voice sessions")
+        return
+
+    await websocket.accept()
+    upstream_url = _voice_ws_upstream_url()
+    headers = {
+        "X-Voice-Internal-Token": voice_gateway.internal_token(),
+        "X-Voice-User-Id": uid,
+        "X-Voice-Session-Id": sid,
+    }
+    try:
+        async with websockets.connect(upstream_url, additional_headers=headers, max_size=8 * 1024 * 1024) as upstream:
+            async def client_to_upstream():
+                while True:
+                    msg = await websocket.receive()
+                    if msg.get("type") == "websocket.disconnect":
+                        break
+                    if msg.get("bytes") is not None:
+                        await upstream.send(msg["bytes"])
+                    elif msg.get("text") is not None:
+                        await upstream.send(msg["text"])
+
+            async def upstream_to_client():
+                async for data in upstream:
+                    if isinstance(data, bytes):
+                        await websocket.send_bytes(data)
+                    else:
+                        await websocket.send_text(data)
+
+            t_in = asyncio.create_task(client_to_upstream())
+            t_out = asyncio.create_task(upstream_to_client())
+            done, pending = await asyncio.wait({t_in, t_out}, return_when=asyncio.FIRST_COMPLETED)
+            for t in pending:
+                t.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            for t in done:
+                if not t.cancelled():
+                    exc = t.exception()
+                    if exc and not isinstance(exc, (WebSocketDisconnect, OSError)):
+                        print(f"[voice-ws] bridge ended ({sid}): {type(exc).__name__}: {exc}", flush=True)
+    except (WebSocketDisconnect, OSError):
+        pass
+    except Exception as exc:  # noqa: BLE001
+        print(f"[voice-ws] bridge error ({sid}): {type(exc).__name__}: {exc}", flush=True)
+    finally:
+        voice_gateway.invalidate_session_confirmations(uid, sid)
+        voice_gateway.release_session(uid, sid)
+        try:
+            await websocket.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@app.post("/api/voice/confirmations/{confirm_id}/confirm")
+def voice_ui_confirm(confirm_id: str, request: Request):
+    me_ = _me(request)
+    _need_verified()
+    try:
+        return voice_gateway.execute_confirmation(me_.id, confirm_id, confirmed_by="ui_click")
+    except voice_gateway.ConfirmationConflict as e:
+        raise HTTPException(409, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/voice/confirmations/{confirm_id}/cancel")
+def voice_ui_cancel(confirm_id: str, request: Request):
+    me_ = _me(request)
+    _need_verified()
+    try:
+        return voice_gateway.cancel_confirmation(me_.id, confirm_id)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+
+
+@app.get("/api/voice/audit")
+def voice_ui_audit(request: Request, limit: int = 50):
+    me_ = _me(request)
+    _need_verified()
+    return {"items": voice_gateway.list_audit(me_.id, limit=limit)}
+
+
+@app.get("/api/internal/voice/config")
+def internal_voice_config(request: Request):
+    _require_internal_voice(request)
+    return voice_gateway.openrouter_runtime_config()
+
+
+@app.post("/api/internal/voice/tools/{tool_name}")
+def internal_voice_tool(tool_name: str, request: Request, body: dict = Body(default={})):
+    uid = _require_internal_voice(request)
+    if not uid:
+        raise HTTPException(400, "Missing user context")
+    sid = str(request.headers.get("x-voice-session-id") or "").strip()
+    try:
+        return voice_gateway.dispatch_tool(tool_name, body if isinstance(body, dict) else {}, uid, session_id=sid)
+    except voice_gateway.RateLimitError as e:
+        raise HTTPException(429, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/internal/voice/confirmations/propose")
+def internal_voice_propose(request: Request, body: dict = Body(default={})):
+    uid = _require_internal_voice(request)
+    if not uid:
+        raise HTTPException(400, "Missing user context")
+    sid = str(request.headers.get("x-voice-session-id") or "").strip()
+    b = body if isinstance(body, dict) else {}
+    try:
+        return voice_gateway.create_confirmation(uid, sid, str(b.get("action") or ""), b.get("args"))
+    except voice_gateway.RateLimitError as e:
+        raise HTTPException(429, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/internal/voice/confirmations/{confirm_id}/confirm")
+def internal_voice_confirm(confirm_id: str, request: Request):
+    uid = _require_internal_voice(request)
+    if not uid:
+        raise HTTPException(400, "Missing user context")
+    sid = str(request.headers.get("x-voice-session-id") or "").strip()
+    try:
+        return voice_gateway.execute_confirmation(uid, confirm_id, confirmed_by="voice", session_id=sid)
+    except voice_gateway.ConfirmationConflict as e:
+        raise HTTPException(409, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/internal/voice/confirmations/{confirm_id}/cancel")
+def internal_voice_cancel(confirm_id: str, request: Request):
+    uid = _require_internal_voice(request)
+    if not uid:
+        raise HTTPException(400, "Missing user context")
+    sid = str(request.headers.get("x-voice-session-id") or "").strip()
+    try:
+        return voice_gateway.cancel_confirmation(uid, confirm_id, session_id=sid)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+
+
+@app.post("/api/internal/voice/usage")
+def internal_voice_usage(request: Request, body: dict = Body(default={})):
+    uid = _require_internal_voice(request)
+    if not uid:
+        raise HTTPException(400, "Missing user context")
+    b = body if isinstance(body, dict) else {}
+    voice_gateway.record_voice_usage(
+        uid,
+        tokens_in=int(b.get("tokens_in") or 0),
+        tokens_out=int(b.get("tokens_out") or 0),
+        model=str(b.get("model") or ""),
+    )
+    return {"ok": True}
+
+
+@app.post("/api/internal/voice/fast")
+def internal_voice_fast(request: Request, body: dict = Body(default={})):
+    uid = _require_internal_voice(request)
+    if not uid:
+        raise HTTPException(400, "Missing user context")
+    b = body if isinstance(body, dict) else {}
+    res = voice_gateway.try_fast_path(str(b.get("question") or ""), uid)
+    return res or {"hit": False}
+
+
+@app.post("/api/youtube/check-warnings")
+def youtube_check_warnings(days: int = 30):
+    _throttle("ytwarn:" + ctx.uid(), 20, 600)
+    return posting.refresh_youtube_warnings(days=days)
 
 
 @app.get("/api/accounts")
@@ -1602,6 +2011,36 @@ def gdrive_sweep():
     return {**res, "gdrive": gdrive.public_status(include_quota=False)}
 
 
+@app.post("/api/gdrive/n8n-sync")
+def gdrive_n8n_sync(body: dict = Body(default={})):
+    _throttle("gdn8n:" + ctx.uid(), 20, 600)
+    days = body.get("days_ahead") if isinstance(body, dict) else None
+    plat = str((body.get("platform") if isinstance(body, dict) else None) or "youtube")
+    limit = int((body.get("limit") if isinstance(body, dict) else None) or 12)
+    background = bool(body.get("background")) if isinstance(body, dict) else False
+    try:
+        if background:
+            res = gdrive.start_n8n_sync_async(ctx.uid(), days_ahead=days, limit=limit, platform=plat)
+        else:
+            res = gdrive.sync_n8n_strategy(ctx.uid(), days_ahead=days, limit=limit, platform=plat)
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e))
+    return {**res, "gdrive": gdrive.public_status(include_quota=False)}
+
+
+@app.get("/api/n8n/due")
+def n8n_due(days: int = 2, platform: str = "youtube", limit: int = 50):
+    items = gdrive.n8n_due_items(days=days, platform=platform, limit=limit)
+    return {
+        "day": time.strftime("%Y-%m-%d", time.localtime()),
+        "days": max(1, min(14, int(days or 2))),
+        "platform": platform,
+        "count": len(items),
+        "items": items,
+        "gdrive": gdrive.public_status(include_quota=False),
+    }
+
+
 @app.get("/api/apps")
 def apps_get(request: Request):
     _admin(request)
@@ -1643,6 +2082,76 @@ def add_posts(body: dict = Body(...)):
     if not made:
         raise HTTPException(400, "Nothing was queued. Pick at least one account this clip has not already gone to.")
     return {"queued": len(made)}
+
+
+@app.post("/api/posts/{pid}/inbox-done")
+def post_inbox_done(pid: str, body: dict = Body(default={})):
+    done = bool(body.get("done", True)) if isinstance(body, dict) else True
+    try:
+        return posting.set_inbox_done(pid, done=done)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/tiktok/browser/status")
+def tiktok_browser_status():
+    from . import tiktok_browser
+    st = tiktok_browser.status(ctx.uid())
+    if st.get("connected"):
+        accounts.ensure_tiktok_browser_account(st.get("username") or "")
+    return st
+
+
+@app.post("/api/tiktok/browser/login")
+def tiktok_browser_login(body: dict = Body(default={})):
+    from . import tiktok_browser
+    visible = bool(body.get("visible", False)) if isinstance(body, dict) else False
+    try:
+        return tiktok_browser.start_login(ctx.uid(), visible=visible)
+    except tiktok_browser.TikTokBrowserError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/tiktok/browser/cancel")
+def tiktok_browser_cancel():
+    from . import tiktok_browser
+    return tiktok_browser.cancel_login(ctx.uid())
+
+
+@app.post("/api/tiktok/browser/check")
+def tiktok_browser_check():
+    from . import tiktok_browser
+    st = tiktok_browser.check_session(ctx.uid())
+    if st.get("connected"):
+        accounts.ensure_tiktok_browser_account(st.get("username") or "")
+    ctx.bump()
+    return st
+
+
+@app.delete("/api/tiktok/browser")
+def tiktok_browser_disconnect():
+    from . import tiktok_browser
+    st = tiktok_browser.disconnect(ctx.uid())
+    ctx.bump()
+    return st
+
+
+@app.get("/api/tiktok/browser/qr")
+def tiktok_browser_qr():
+    from . import tiktok_browser
+    p = tiktok_browser.qr_shot_path(ctx.uid())
+    if not p.is_file():
+        raise HTTPException(404, "QR Code não disponível no momento.")
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/api/tiktok/browser/shot")
+def tiktok_browser_shot():
+    from . import tiktok_browser
+    p = tiktok_browser.last_shot_path(ctx.uid())
+    if not p.is_file():
+        raise HTTPException(404, "Nenhum print silencioso registrado ainda.")
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "private, no-store"})
 
 
 @app.post("/api/posts/{pid}/{action}")
@@ -1760,10 +2269,55 @@ def remote_start_tunnel(request: Request):
     _admin(request)
     _throttle("tunnel:" + ctx.uid(), 10, 600)
     try:
-        remote.start_tunnel()
+        remote.ensure_live_tunnel()
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     return remote.info("auto")
+
+
+# ================================================================ desktop setup wizard & Windows integration
+@app.get("/api/setup/status")
+def setup_status_get(request: Request):
+    _admin(request)
+    return desktop_ops.setup_status()
+
+
+@app.post("/api/setup/model")
+def setup_model_start(request: Request):
+    _admin(request)
+    return desktop_ops.start_model_download()
+
+
+@app.post("/api/setup/complete")
+def setup_complete(request: Request, body: dict = Body(default={})):
+    _admin(request)
+    done = bool((body or {}).get("setup_done", True))
+    accounts.save_settings({"setup_done": done})
+    ctx.bump()
+    return {"ok": True, "setup_done": done}
+
+
+@app.get("/api/desktop/autostart")
+def desktop_autostart_get(request: Request):
+    _admin(request)
+    return desktop_ops.get_autostart()
+
+
+@app.put("/api/desktop/autostart")
+def desktop_autostart_put(request: Request, body: dict = Body(...)):
+    _admin(request)
+    try:
+        res = desktop_ops.set_autostart(bool((body or {}).get("enabled")))
+    except (ValueError, OSError) as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return res
+
+
+@app.get("/api/desktop/diagnostics")
+def desktop_diagnostics_get(request: Request):
+    _admin(request)
+    return desktop_ops.diagnostic_report()
 
 
 # ================================================================ admin (only accounts marked as admin in the database)

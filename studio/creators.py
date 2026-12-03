@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import brain, config, ctx
+from . import brain, config, ctx, render
 
 
 def _root() -> Path:
@@ -14,7 +14,7 @@ def _root() -> Path:
 
 _lock = threading.RLock()
 
-DEFAULTS = {"name": "", "channel": "", "style": "bounce", "layout": "blur", "captions": True,
+DEFAULTS = {"name": "", "channel": "", "style": "bounce", "layout": "split_top", "split_ratio": 45, "split_fallback": "crop", "captions": True,
             "output_lang": config.OUTPUT_LANG, "min_len": 15, "max_len": 58,
             "max_clips": 6, "min_score": 82, "auto_watch": False, "buffer_min": 20, "live_per_hour": 4, "ai_every_min": 3, "ai_only_on_spike": True, "auto_jump_pct": 60,
             "plan": "free", "decide_mode": "both", "must_clip_min": 0, "min_gap_min": 2,
@@ -24,8 +24,8 @@ DEFAULTS = {"name": "", "channel": "", "style": "bounce", "layout": "blur", "cap
             "privacy": "public", "post_footer": "", "rate_per_1k": 0.0, "channels": {},
             "long_enabled": False, "long_mode": "off", "long_min_len": 600, "long_max_len": 1200, "long_every_min": 20, "long_min_score": 78,
             "derive_shorts": True, "thumb_mode": "local",
-            "cover_mode": "clip", "cover_first_frame": True,
-            "series_enabled": False, "series_part_min": 60, "series_part_max": 90}
+            "cover_mode": "global", "cover_first_frame": True,
+            "series_enabled": False, "series_only": False, "series_part_min": 65, "series_part_max": 88}
 PLATFORMS = ("youtube", "twitch", "kick")
 
 
@@ -73,7 +73,7 @@ def _clean(data: dict) -> dict:
         if k in NUMERIC:
             lo, hi = NUMERIC[k]
             v = max(lo, min(hi, int(float(v))))
-        elif k in ("auto_watch", "autopost", "ai_only_on_spike", "long_enabled", "series_enabled", "derive_shorts", "cover_first_frame"):
+        elif k in ("auto_watch", "autopost", "ai_only_on_spike", "long_enabled", "series_enabled", "series_only", "derive_shorts", "cover_first_frame"):
             v = bool(v)
         elif k == "cover_mode":
             v = v if v in ("clip", "custom", "global") else "clip"
@@ -93,6 +93,12 @@ def _clean(data: dict) -> dict:
             v = v if v in ("both", "either") else "both"
         elif k == "privacy":
             v = v if v in ("public", "unlisted", "private") else "public"
+        elif k == "layout":
+            v = v if v in render.LAYOUTS else DEFAULTS["layout"]
+        elif k == "split_ratio":
+            v = render.clean_split_ratio(v)
+        elif k == "split_fallback":
+            v = render.clean_split_fallback(v)
         elif k == "output_lang":
             v = brain.clean_output_lang(v)
         else:

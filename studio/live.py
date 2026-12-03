@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import alerts, auth, brain, config, creators, ctx, facecam, games, jobs, load, media, quality, transcribe, usage
+from . import alerts, auth, brain, config, creators, ctx, facecam, games, jobs, load, media, quality, render, transcribe, usage
 
 # ":username!user@host PRIVMSG #channel :the message"
 _NICK = re.compile(r"(?m)^:([A-Za-z0-9_]{2,25})!")
@@ -250,10 +250,32 @@ class Session:
     def _game(self):
         """The game, from what the creator set or from what the stream's title says.
 
-        The stream title is the best place to look: on launch night it says the game."""
+        Guards against injecting a configured game (e.g. GTA VI) into clearly off-topic/IRL streams."""
+        cfg_game = self.settings.get("game")
+        title = self.job.get("title") or ""
+        sample_tx = ""
+        if len(self.words) >= 40:
+            sample_tx = " ".join(w.get("w", "") for w in self.words[:240])
+        if cfg_game:
+            off, why = games.is_off_topic(cfg_game, title=title, transcript=sample_tx)
+            if off:
+                was_off = bool(self.job.get("off_topic"))
+                self.game = ""
+                try:
+                    self.job["game"] = ""
+                    self.job["off_topic"] = True
+                    self.job["off_topic_reason"] = why
+                except Exception:  # noqa: BLE001
+                    pass
+                if not was_off:
+                    try:
+                        creators.log(self.job["creator"], f"Live fora do jogo configurado ({cfg_game}): {why}. Tag do jogo e auto-post bloqueados.")
+                    except Exception:  # noqa: BLE001
+                        pass
+                return ""
         if self.game:
             return self.game
-        found = games.detect(self.settings.get("game"), self.job.get("title"), self.job.get("uploader"),
+        found = games.detect(cfg_game, title, self.job.get("uploader"),
                              self.job.get("source", {}).get("name"))
         self.game = found[0] or ""
         if self.game:
@@ -460,7 +482,7 @@ class Session:
         (self.dir / "words.json").write_text(json.dumps(self.words), encoding="utf-8")
         return True
 
-    AUTO_BEFORE, AUTO_AFTER, AUTO_GAP = 30, 20, 60   # seconds of stream sent around a jump; least time between jumps
+    AUTO_BEFORE, AUTO_AFTER, AUTO_GAP = 55, 35, 60   # wide 90s context around a jump so setup + payoff stay intact
     JUMP = 0.6                                        # 60% louder or busier than the last three minutes
 
     def _watch_spikes(self):
@@ -560,7 +582,8 @@ class Session:
             rs = max((m["score"] for m in match), default=0)
             verdict["reaction"] = rs
             both = bool(match)
-            ok = both or (st["decide_mode"] == "either" and c["score"] >= 90) or (must and added == 0)
+            tut_hit = c.get("category") in ("tutorial", "glitch", "mission", "mechanic", "discovery") and c.get("score", 0) >= 78
+            ok = both or tut_hit or (st["decide_mode"] == "either" and c["score"] >= 90) or (must and added == 0)
             if not ok:
                 self.rejected += 1
                 self._verdict(verdict, "Reaction judge said no, not clipped")
@@ -568,10 +591,24 @@ class Session:
             if any(abs(c["start"] - k["start"]) < st["min_gap_min"] * 60 for k in self.job["clips"]):
                 self._verdict(verdict, "Too close to the last clip")
                 continue
-            why = "Both judges agreed" if both else ("Words judge was very sure" if c["score"] >= 90 and
-                                                     st["decide_mode"] == "either" else "Forced: no clip for a while")
+            why = ("Both judges agreed" if both
+                   else ("Tutorial / glitch / mechanic of high retention" if tut_hit
+                         else ("Words judge was very sure" if c["score"] >= 90 and st["decide_mode"] == "either"
+                               else "Forced: no clip for a while")))
             c["judges"] = {"words": c["score"], "reaction": rs or None, "why": why}
             c["reason"] = f"{c['reason']} ({why.lower()}.)"
+            # Editor Pass: if the clip ends mid-thought or on a dangling word, fix deterministically before rendering
+            aud = brain.audit_clip_cohesion(c, win)
+            if not aud["ok"]:
+                ref = brain.refine_clip_bounds(
+                    c, win, ws, now,
+                    min_len=max(15, int(st.get("min_len", 15))),
+                    max_len=min(60, int(st.get("max_len", 58))),
+                    title=title, game=self._game(),
+                    output_lang=st.get("output_lang", config.OUTPUT_LANG),
+                    use_ai=False,
+                )
+                c.update(start=ref["clip"]["start"], end=ref["clip"]["end"])
             self._add_clip(c)
             self._verdict(verdict, "Clipped: " + why.lower())
             added += 1
@@ -584,20 +621,34 @@ class Session:
         del self.verdicts[:-6]
 
     CLIP_WORDS = re.compile(r"\b(clip|clipa)(\s+(it|that|this|isso|ai|aqui))?\b", re.I)
+    GUIDE_PHRASES = (
+        "como pegar", "como conseguir", "esse glitch", "arma rara", "carro secreto",
+        "passo a passo", "ganhar dinheiro", "macete", "como fazer",
+        "easter egg", "easter eggs", "base secreta", "sala secreta", "mapa secreto",
+        "codigo secreto", "mensagem secreta", "disco voador", "detalhe escondido",
+        "ninguem percebeu", "voce sabia", "referencia secreta", "missao secreta",
+    )
+    EASTER_EGG_WORDS = {"easter", "alienigena", "ovni", "fantasma", "misterio"}
     SAID_BEFORE, SAID_AFTER, SAID_GAP = 60, 15, 45
 
     def _triggers(self, new_words):
-        """Built in: when someone says "clip" / "clipa" / "corta isso", the AI looks at that moment as soon as its
-        transcript is ready; people say it right after something worth clipping. Then the creator's own trigger
-        phrases from Setup, which clip straight away with no AI check."""
+        """Built in: when someone says "clip" / "clipa" / "corta isso" or a tutorial/glitch/easter-egg cue, look at that stretch."""
         if not new_words:
             return
         folded = [re.sub(r"[^a-z0-9' ]", "", brain._ascii_fold(w["w"]).lower()).strip() for w in new_words]
+        guide_phrases = getattr(self, "GUIDE_PHRASES", Session.GUIDE_PHRASES)
+        ee_words = getattr(self, "EASTER_EGG_WORDS", Session.EASTER_EGG_WORDS)
         for idx, (w, fw) in enumerate(zip(new_words, folded)):
             two = f"{fw} {folded[idx + 1]}" if idx + 1 < len(folded) else ""
-            is_builtin = bool(self.CLIP_WORDS.search(fw)) or two in ("corta isso", "corta ai")
+            three = f"{two} {folded[idx + 2]}" if idx + 2 < len(folded) else ""
+            is_guide = two in guide_phrases or three in guide_phrases or fw in ee_words
+            is_builtin = bool(self.CLIP_WORDS.search(fw)) or two in ("corta isso", "corta ai") or is_guide
             if is_builtin and w["s"] - self.last_said > self.SAID_GAP and not self.said:
-                self.said = {"t": w["s"], "why": 'Someone said "clipa"' if ("clipa" in fw or two.startswith("corta")) else 'Someone said "clip"'}
+                self.said = {
+                    "t": w["s"],
+                    "why": (f'Easter Egg / Tutorial cue: "{three if three in guide_phrases else (two if two in guide_phrases else fw)}"' if is_guide
+                            else ('Someone said "clipa"' if ("clipa" in fw or two.startswith("corta")) else 'Someone said "clip"')),
+                }
                 self.last_said = w["s"]
         phrases = [p.strip() for p in self.settings.get("trigger_words", "").split(",") if p.strip()]
         if not phrases:
@@ -635,12 +686,17 @@ class Session:
             self._add_clip(c)
 
     def _add_clip(self, c):
-        self.n += 1
-        c.update(id=f"clip{self.n:03d}", style=self.settings["style"], layout=self.settings["layout"],
-                 captions=self.job["options"].get("captions", True),
-                 output_lang=self.job["options"].get("output_lang") or self.settings.get("output_lang") or config.OUTPUT_LANG,
-                 status="queued", version=0, made_at=time.time())
         with self.lock:
+            short_existing = [k for k in self.job["clips"] if k.get("clip_kind") != "long" and k.get("format", "9:16") != "16:9"]
+            if c.get("score", 0) > 0 and brain._overlaps(float(c.get("start", 0)), float(c.get("end", 0)), short_existing):
+                return
+            self.n += 1
+            c.update(id=f"clip{self.n:03d}", style=self.settings["style"], layout=self.settings["layout"],
+                     split_ratio=self.settings.get("split_ratio", 45),
+                     split_fallback=self.settings.get("split_fallback", "crop"),
+                     captions=self.job["options"].get("captions", True),
+                     output_lang=self.job["options"].get("output_lang") or self.settings.get("output_lang") or config.OUTPUT_LANG,
+                     status="queued", version=0, made_at=time.time())
             self.job["clips"].append(c)
         jobs.save(self.job)
         jobs.submit_live(lambda: self._render(c))
@@ -729,11 +785,9 @@ class Session:
     def _convert_music_long_to_shorts(self, span_clip: dict, src_path: Path | None = None,
                                       src_offset: float | None = None, src_end: float | None = None,
                                       reason: str = ""):
-        """Convert a music-containing long segment into vertical 9:16 Shorts/Reels (max 58s each)."""
+        """Convert a music-containing long segment into vertical 9:16 linear series (65-88s) or fallback Shorts."""
         st = self.settings
         out_lang = self.job["options"].get("output_lang") or st.get("output_lang") or config.OUTPUT_LANG
-        max_len = min(58, max(20, int(st.get("max_len", 60))))
-        min_len = min(max_len - 5, max(15, int(st.get("min_len", 15))))
         with self.lock:
             words_snap = list(self.words)
             db_snap = list(self.db)
@@ -741,7 +795,26 @@ class Session:
         bw = [dict(w, s=round(w["s"] - span_s, 2), e=round(w["e"] - span_s, 2))
               for w in words_snap if span_s <= w["s"] <= span_e]
         picked = []
-        if len(bw) >= 8:
+        is_series_fallback = False
+        use_linear_series = bool(st.get("series_enabled") or st.get("series_only"))
+        if use_linear_series and bw:
+            part_min = int(st.get("series_part_min", 65))
+            part_max = min(88, int(st.get("series_part_max", 88)))
+            sid = f"{self.job['id']}_mser_{self.n + 1}"
+            picked, ser_tok = brain.plan_linear_series(
+                words_snap, span_s, span_e,
+                base_title=span_clip.get("title") or self.job.get("title", ""),
+                base_hashtags=span_clip.get("hashtags") or [],
+                part_min=part_min, part_max=part_max,
+                score=max(82, int(span_clip.get("score", 84))),
+                game=self._game(), output_lang=out_lang,
+                series_id=sid, uploader=self.job.get("uploader", ""),
+            )
+            self.tokens += ser_tok
+            is_series_fallback = len(picked) >= 2
+        if not picked and not use_linear_series and len(bw) >= 8:
+            max_len = min(58, max(20, int(st.get("max_len", 60))))
+            min_len = min(max_len - 5, max(15, int(st.get("min_len", 15))))
             try:
                 s0, s1 = max(0, int(span_s)), min(len(db_snap), max(int(span_s) + 1, int(span_e) + 1))
                 seg_db = np.array(db_snap[s0:s1], dtype=np.float32) if s1 > s0 else np.zeros(int(max(1, span_e - span_s)), dtype=np.float32)
@@ -756,30 +829,44 @@ class Session:
             except Exception:  # noqa: BLE001
                 picked = []
         if not picked and bw:
-            picked = brain.split_series_parts(
+            part_max = min(88, max(45, int(st.get("series_part_max", 88))))
+            part_min = min(part_max - 10, max(35, int(st.get("series_part_min", 65))))
+            raw_parts = brain.split_series_parts(
                 words_snap, span_s, span_e,
                 base_title=span_clip.get("title") or self.job.get("title", ""),
                 base_hashtags=span_clip.get("hashtags") or [],
-                part_min=min(35, max_len - 10), part_max=max_len,
+                part_min=part_min, part_max=part_max,
                 score=max(75, int(span_clip.get("score", 80))), game=self._game(), output_lang=out_lang,
-            )[:3]
+            )
+            if not use_linear_series:
+                raw_parts = raw_parts[:3]
+            if len(raw_parts) >= 2:
+                picked = brain.renumber_series_parts(
+                    raw_parts, series_id=f"{self.job['id']}_mser_{self.n + 1}", output_lang=out_lang,
+                )
+                is_series_fallback = True
+            else:
+                picked = raw_parts
+        cap_items = picked if use_linear_series else picked[:3]
         if src_path is not None and src_offset is not None and src_end is not None:
-            if st.get("layout") == "gameplay" and not self.facecam_checked and src_path.is_file():
+            if st.get("layout") in render.WEBCAM_LAYOUTS and not self.facecam_checked and src_path.is_file():
                 self.facecam_box = self._find_facecam(src_path)
                 self.facecam_checked = True
             created = []
             with self.lock:
-                for sc in picked[:3]:
+                for sc in cap_items:
                     self.n += 1
                     sc.update(
                         id=f"clip{self.n:03d}",
-                        clip_kind="short",
+                        clip_kind="series" if sc.get("series_id") else "short",
                         format="9:16",
                         src=str(src_path),
                         src_offset=src_offset,
                         src_end=src_end,
                         style=st["style"],
                         layout=st["layout"],
+                        split_ratio=st.get("split_ratio", 45),
+                        split_fallback=st.get("split_fallback", "crop"),
                         captions=self.job["options"].get("captions", True),
                         output_lang=out_lang,
                         has_music=True,
@@ -793,12 +880,24 @@ class Session:
                     self.job["clips"].append(sc)
                     created.append(sc)
             jobs.save(self.job)
+            if is_series_fallback and created and not self.job.get("off_topic"):
+                c_cfg = creators.get(self.job["creator"])
+                if c_cfg and c_cfg.get("autopost") and c_cfg.get("accounts"):
+                    from . import posting
+                    posting.enqueue_series(self.job, created, c_cfg["accounts"])
             for sc in created:
                 jobs.submit_live(lambda sc=sc: jobs.render_one(self.job, sc, list(self.words)))
         else:
-            for sc in picked[:3]:
+            created_live = []
+            for sc in cap_items:
                 sc.update(format="9:16", has_music=True, music_reason=reason)
                 self._add_clip(sc)
+                created_live.append(sc)
+            if is_series_fallback and created_live and not self.job.get("off_topic"):
+                c_cfg = creators.get(self.job["creator"])
+                if c_cfg and c_cfg.get("autopost") and c_cfg.get("accounts"):
+                    from . import posting
+                    posting.enqueue_series(self.job, created_live, c_cfg["accounts"])
 
     def _add_long_clip(self, c):
         self.n += 1
@@ -808,7 +907,7 @@ class Session:
             if e_i > s_i and not c.get("peak_t"):
                 seg_db = self.db[s_i:e_i]
                 c["peak_t"] = round(float(s_i + int(np.argmax(seg_db))), 2)
-        c.update(id=f"clip{self.n:03d}", clip_kind="long", style="clean", layout="horizontal",
+        c.update(id=f"clip{self.n:03d}", clip_kind="long", format="16:9", style="clean", layout="horizontal",
                  captions=False,
                  output_lang=self.job["options"].get("output_lang") or self.settings.get("output_lang") or config.OUTPUT_LANG,
                  status="queued", version=0, made_at=time.time())
@@ -817,24 +916,95 @@ class Session:
         jobs.save(self.job)
         jobs.submit_live_long(lambda: self._render(c))
 
-    def _spawn_series(self, long_clip):
-        """Chop a finished long-form clip into sequential Part 1, Part 2... vertical clips from its .src.ts."""
+    def _derive_shorts_from_long(self, long_clip):
+        """Top-down derivation: extract cohesive Shorts and/or Part 1/2/3 micro-series from a finished 10-20 min live long clip."""
         from . import posting
         st = self.settings
-        parts = brain.split_series_parts(
+        with self.lock:
+            words_snap = list(self.words)
+            db_snap = list(self.db)
+            existing_shorts = [k for k in self.job["clips"] if k.get("clip_kind") != "long" and k.get("format", "9:16") != "16:9"]
+        s0 = max(0, int(long_clip["start"]))
+        s1 = min(len(db_snap), max(s0 + 1, int(long_clip["end"]) + 1))
+        seg_db = np.array(db_snap[s0:s1], dtype=np.float32) if s1 > s0 else np.zeros(int(max(1, long_clip["end"] - long_clip["start"])), dtype=np.float32)
+        out_lang = long_clip.get("output_lang") or st.get("output_lang") or config.OUTPUT_LANG
+        derived, _meta = brain.extract_shorts_from_long(
+            words_snap, seg_db, long_clip["start"], long_clip["end"],
+            title=long_clip.get("title") or self.job.get("title", ""),
+            uploader=self.job.get("uploader", ""),
+            max_shorts=3, min_len=max(26, int(st.get("min_len", 15))), max_len=min(58, int(st.get("max_len", 58))),
+            existing=existing_shorts, game=self._game(), output_lang=out_lang,
+            parent_id=long_clip["id"],
+        )
+        if not derived:
+            return
+        src_path = Path(long_clip["src"])
+        if st.get("layout") in render.WEBCAM_LAYOUTS and not self.facecam_checked and src_path.is_file():
+            self.facecam_box = self._find_facecam(src_path)
+            self.facecam_checked = True
+        created = []
+        series_groups: dict[str, list[dict]] = {}
+        with self.lock:
+            for sc in derived:
+                short_now = [k for k in self.job["clips"] if k.get("clip_kind") != "long" and k.get("format", "9:16") != "16:9"]
+                if brain._overlaps(sc["start"], sc["end"], short_now):
+                    continue
+                self.n += 1
+                sc.update(
+                    id=f"clip{self.n:03d}",
+                    format="9:16",
+                    parent_clip=long_clip["id"],
+                    src=long_clip["src"],
+                    src_offset=long_clip["src_offset"],
+                    src_end=long_clip["src_end"],
+                    style=st["style"],
+                    layout=st["layout"],
+                    split_ratio=st.get("split_ratio", 45),
+                    split_fallback=st.get("split_fallback", "crop"),
+                    captions=self.job["options"].get("captions", True),
+                    output_lang=out_lang,
+                    status="queued",
+                    version=0,
+                    made_at=time.time(),
+                )
+                if self.facecam_box:
+                    sc["facecam"] = self.facecam_box
+                self.job["clips"].append(sc)
+                created.append(sc)
+                if sc.get("clip_kind") == "series" and sc.get("series_id"):
+                    series_groups.setdefault(sc["series_id"], []).append(sc)
+        if not created:
+            return
+        jobs.save(self.job)
+        creators.log(self.job["creator"], f"Derivados {len(created)} Shorts/Reels coesos do vídeo longo: {long_clip.get('title')}")
+        if st.get("autopost") and st.get("accounts"):
+            for grp in series_groups.values():
+                posting.enqueue_series(self.job, grp, st["accounts"])
+        for sc in created:
+            jobs.submit_live(lambda sc=sc: jobs.render_one(self.job, sc, list(self.words)))
+
+    def _spawn_series(self, long_clip):
+        """Chop a finished long-form clip into cohesive linear Part 1..N vertical episodes (65-88s) from its .src.ts."""
+        from . import posting
+        st = self.settings
+        out_lang = long_clip.get("output_lang") or st.get("output_lang") or config.OUTPUT_LANG
+        parts, ser_tok = brain.plan_linear_series(
             list(self.words), long_clip["start"], long_clip["end"],
             base_title=long_clip.get("title") or long_clip.get("hook") or self.job.get("title"),
             base_hashtags=long_clip.get("hashtags", []),
-            part_min=int(st.get("series_part_min", 60)),
-            part_max=int(st.get("series_part_max", 90)),
-            score=long_clip.get("score", 80),
+            part_min=int(st.get("series_part_min", 65)),
+            part_max=min(88, int(st.get("series_part_max", 88))),
+            score=max(82, int(long_clip.get("score", 84))),
             game=self._game(),
-            output_lang=long_clip.get("output_lang") or st.get("output_lang") or config.OUTPUT_LANG,
+            output_lang=out_lang,
+            series_id=long_clip["id"],
+            uploader=self.job.get("uploader", ""),
         )
+        self.tokens += ser_tok
         if not parts:
             return
         src_path = Path(long_clip["src"])
-        if st.get("layout") == "gameplay" and not self.facecam_checked and src_path.is_file():
+        if st.get("layout") in render.WEBCAM_LAYOUTS and not self.facecam_checked and src_path.is_file():
             self.facecam_box = self._find_facecam(src_path)
             self.facecam_checked = True
         created = []
@@ -844,14 +1014,18 @@ class Session:
                 pt.update(
                     id=f"clip{self.n:03d}",
                     clip_kind="series",
+                    format="9:16",
+                    parent_clip=long_clip["id"],
                     series_id=long_clip["id"],
                     src=long_clip["src"],
                     src_offset=long_clip["src_offset"],
                     src_end=long_clip["src_end"],
                     style=st["style"],
                     layout=st["layout"],
+                    split_ratio=st.get("split_ratio", 45),
+                    split_fallback=st.get("split_fallback", "crop"),
                     captions=self.job["options"].get("captions", True),
-                    output_lang=long_clip.get("output_lang") or config.OUTPUT_LANG,
+                    output_lang=out_lang,
                     status="queued",
                     version=0,
                     made_at=time.time(),
@@ -861,8 +1035,8 @@ class Session:
                 self.job["clips"].append(pt)
                 created.append(pt)
         jobs.save(self.job)
-        creators.log(self.job["creator"], f"Split long video into {len(created)} sequential parts: {long_clip.get('title')}")
-        if st.get("autopost") and st.get("accounts"):
+        creators.log(self.job["creator"], f"Série linear criada ({len(created)} partes de 65-88s): {long_clip.get('title')}")
+        if st.get("autopost") and st.get("accounts") and not self.job.get("off_topic"):
             posting.enqueue_series(self.job, created, st["accounts"])
         for pt in created:
             jobs.submit_live(lambda pt=pt: jobs.render_one(self.job, pt, list(self.words)))
@@ -896,8 +1070,8 @@ class Session:
             return
         finally:
             lst.unlink(missing_ok=True)
-        # Detect webcam once per stream for gameplay shorts AND long YouTube thumbnails.
-        if clip.get("layout") == "gameplay" or clip.get("clip_kind") == "long":
+        # Detect webcam once per stream for webcam shorts AND long YouTube thumbnails.
+        if clip.get("layout") in render.WEBCAM_LAYOUTS or clip.get("clip_kind") == "long":
             if not self.facecam_checked:
                 self.facecam_box = self._find_facecam(src)
                 self.facecam_checked = True
@@ -922,8 +1096,11 @@ class Session:
                 )
                 return
         jobs.render_one(self.job, clip, list(self.words))
-        if clip.get("clip_kind") == "long" and clip.get("status") == "done" and self.settings.get("series_enabled"):
-            self._spawn_series(clip)
+        if clip.get("clip_kind") == "long" and clip.get("status") == "done":
+            if self.settings.get("series_enabled"):
+                self._spawn_series(clip)
+            elif self.settings.get("derive_shorts", True):
+                self._derive_shorts_from_long(clip)
 
     def _align(self, src, guess, dur):
         """Where `src` really starts on the transcript clock. The video pieces and the audio feed keep separate
@@ -990,21 +1167,23 @@ class Session:
                     self.job.update(status="live", stage="Recording")
                     creators.log(cid, f"Recording started: {self.job['title']}")
                 self._manual_step()
-                # Three ways the AI is asked: on the creator's schedule (every N minutes), and always, when the
-                # stream suddenly gets louder or chat busier, or when someone says "clip".
-                every = int(self.settings.get("ai_every_min", 3)) or 3
-                self._watch_spikes()
-                sp, said = self.spike, self.said
-                if self.user_stopped:
-                    pass
-                elif said and (self.t_done >= said["t"] + self.SAID_AFTER or (self.ended and not busy)):
-                    self.said = None
-                    self._ask_ai((said["t"] - self.SAID_BEFORE, said["t"] + self.SAID_AFTER), said["why"])
-                elif sp and (self.t_done >= sp["t"] + self.AUTO_AFTER or (self.ended and not busy)):
-                    self.spike = None
-                    self._ask_ai((sp["t"] - self.AUTO_BEFORE, sp["t"] + self.AUTO_AFTER), "Jump: " + sp["why"])
-                elif self.t_done - self.last_check >= every * 60 or (self.ended and not busy and self.t_done > self.last_check):
-                    self._ask_ai()
+                # When series_only + long_enabled are active, skip isolated spike micro-clips and derive
+                # all vertical episodes linearly (Parte 1..N) from complete 10-20 min chapters.
+                series_only = bool(self.settings.get("series_only") and self.settings.get("long_enabled"))
+                if not series_only:
+                    every = int(self.settings.get("ai_every_min", 3)) or 3
+                    self._watch_spikes()
+                    sp, said = self.spike, self.said
+                    if self.user_stopped:
+                        pass
+                    elif said and (self.t_done >= said["t"] + self.SAID_AFTER or (self.ended and not busy)):
+                        self.said = None
+                        self._ask_ai((said["t"] - self.SAID_BEFORE, said["t"] + self.SAID_AFTER), said["why"])
+                    elif sp and (self.t_done >= sp["t"] + self.AUTO_AFTER or (self.ended and not busy)):
+                        self.spike = None
+                        self._ask_ai((sp["t"] - self.AUTO_BEFORE, sp["t"] + self.AUTO_AFTER), "Jump: " + sp["why"])
+                    elif self.t_done - self.last_check >= every * 60 or (self.ended and not busy and self.t_done > self.last_check):
+                        self._ask_ai()
                 if not self.user_stopped and self.settings.get("long_enabled"):
                     long_every = int(self.settings.get("long_every_min", 20)) or 20
                     if self.t_done >= int(self.settings.get("long_min_len", 600)) and (

@@ -50,6 +50,13 @@ OPENROUTER_FREE_FAST = (
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter/free",
 )
+OPENROUTER_FREE_VOICE = (
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "openrouter/free",
+)
 OPENROUTER_FREE_VISION = (
     "nvidia/nemotron-3.5-super-vl:free",
     "openrouter/free",
@@ -57,12 +64,13 @@ OPENROUTER_FREE_VISION = (
 )
 OPENROUTER_TEXT_ONLY_FREE = {
     "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "baidu/ernie-5.5-flash-preview:free",
     "nvidia/nemotron-3.5-lightning:free",
     "liquid/lfm-3-1.7b:free",
     "recursive/flint-v1.0:free",
 }
-OPENROUTER_FREE_POOL = set(OPENROUTER_FREE_HEAVY) | set(OPENROUTER_FREE_VISION) | OPENROUTER_TEXT_ONLY_FREE
+OPENROUTER_FREE_POOL = set(OPENROUTER_FREE_HEAVY) | set(OPENROUTER_FREE_VOICE) | set(OPENROUTER_FREE_VISION) | OPENROUTER_TEXT_ONLY_FREE
 
 # ---------------------------------------------------------------- the settings in use
 _lock = threading.RLock()
@@ -172,18 +180,30 @@ def fallback() -> dict:
 
 
 def _order_for_purpose(provider_id: str, ms: list[str], purpose: str) -> list[str]:
-    if not purpose or provider_id != "openrouter" or not ms:
+    if not purpose or not ms:
+        return list(ms)
+    low = purpose.lower()
+    if provider_id == "gemini":
+        if "voice" in low or "assistant" in low or "chat" in low:
+            rank = {"gemini-3.5-flash-lite": 0, "gemini-3.5-flash": 1, "gemini-3-flash-preview": 2}
+            merged = list(dict.fromkeys([*ms, "gemini-3.5-flash-lite", "gemini-3.5-flash"]))
+            return sorted(merged, key=lambda m: (rank.get(m, 50), merged.index(m)))
+        return list(ms)
+    if provider_id != "openrouter":
         return list(ms)
     if not any(m in OPENROUTER_FREE_POOL for m in ms):
         return list(ms)
-    low = purpose.lower()
     if "vision" in low or "webcam" in low or "thumb" in low:
         rank = {m: i for i, m in enumerate(OPENROUTER_FREE_VISION)}
         vis = [m for m in ms if m not in OPENROUTER_TEXT_ONLY_FREE]
         if not vis:
             return list(OPENROUTER_FREE_VISION)
         return sorted(vis, key=lambda m: (rank.get(m, 99), ms.index(m)))
-    pref = OPENROUTER_FREE_FAST if "caption" in low else OPENROUTER_FREE_HEAVY
+    if "voice" in low or "assistant" in low or "chat" in low:
+        merged = list(dict.fromkeys([*OPENROUTER_FREE_VOICE, *ms]))
+        rank = {m: i for i, m in enumerate(OPENROUTER_FREE_VOICE)}
+        return sorted(merged, key=lambda m: (rank.get(m, 99), merged.index(m)))
+    pref = OPENROUTER_FREE_FAST if ("caption" in low or "series" in low) else OPENROUTER_FREE_HEAVY
     rank = {m: i for i, m in enumerate(pref)}
     return sorted(ms, key=lambda m: (rank.get(m, 99), ms.index(m)))
 
@@ -952,6 +972,22 @@ def _from_events(text: str) -> dict:
     return {"choices": [{"message": message}], "usage": usage}
 
 
+def _post_bounded(url: str, *, json_body: dict, headers: dict, timeout: float):
+    """POST with a strict total wall-clock timeout so keep-alive heartbeats (e.g. OpenRouter free
+    reasoning models) can never stall a request past `timeout` seconds."""
+    limit = max(2.0, float(timeout or 180))
+    deadline = time.monotonic() + limit
+    req_to = httpx.Timeout(connect=min(10.0, limit), read=min(15.0, limit), write=min(15.0, limit), pool=min(10.0, limit))
+    with httpx.stream("POST", url, json=json_body, headers=headers, timeout=req_to) as r:
+        chunks = []
+        for chunk in r.iter_bytes():
+            chunks.append(chunk)
+            if time.monotonic() > deadline:
+                raise httpx.ReadTimeout(f"Wall-clock timeout ({limit:.1f}s) exceeded")
+        raw = b"".join(chunks)
+        return httpx.Response(status_code=r.status_code, headers=r.headers, content=raw)
+
+
 def _openai(model, prompt, schema, timeout=None, cfg=None):
     cfg = cfg or _cfg_for()
     headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg["key"] else {}
@@ -960,7 +996,7 @@ def _openai(model, prompt, schema, timeout=None, cfg=None):
     extras = [{"temperature": 0.4, "response_format": {"type": "json_object"}}, {"response_format": {"type": "json_object"}}, {}]
     r = None
     for extra in extras:
-        r = httpx.post(f"{cfg['address']}/chat/completions", json={**body, **extra}, headers=headers, timeout=timeout or 180)
+        r = _post_bounded(f"{cfg['address']}/chat/completions", json_body={**body, **extra}, headers=headers, timeout=timeout or 180)
         if r.status_code not in (400, 422):
             break
     if r.status_code != 200:

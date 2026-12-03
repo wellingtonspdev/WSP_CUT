@@ -1,4 +1,5 @@
 """Post queue: decides when each finished clip goes to which account, posts it, and tracks views."""
+import re
 import secrets
 import threading
 import time
@@ -133,6 +134,32 @@ def _is_music_blocked_long(clip: dict) -> bool:
     return bool(is_long and clip.get("has_music"))
 
 
+def _snap_long_window(t: float) -> float:
+    """Keep scheduled YouTube long-form uploads in daytime prime hours (12:00-20:59 local, never overnight)."""
+    lt = time.localtime(t)
+    if lt.tm_hour < 12:
+        return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 12, 15, 0, 0, 0, -1))
+    if lt.tm_hour >= 21:
+        lt2 = time.localtime(t + 86400)
+        return time.mktime((lt2.tm_year, lt2.tm_mon, lt2.tm_mday, 12, 15, 0, 0, 0, -1))
+    return t
+
+
+def _snap_yt_short_window(t: float) -> float:
+    """Keep YouTube Shorts inside the two proven golden windows when `yt_prime_windows` is enabled:
+    Morning peak (08:30-11:30) and Evening peak (18:00-21:30), skipping dead overnight and afternoon trough."""
+    lt = time.localtime(t)
+    mins = lt.tm_hour * 60 + lt.tm_min
+    if mins < 8 * 60 + 30:
+        return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 8, 30, 0, 0, 0, -1))
+    if 11 * 60 + 30 < mins < 18 * 60:
+        return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 18, 0, 0, 0, 0, -1))
+    if mins > 21 * 60 + 30:
+        lt2 = time.localtime(t + 86400)
+        return time.mktime((lt2.tm_year, lt2.tm_mon, lt2.tm_mday, 8, 30, 0, 0, 0, -1))
+    return t
+
+
 def _next_slot(account_id, gap_min, cap, platform="", is_short=True):
     """Earliest time respecting account gap, daily/24h cap, and configurable per-period limits."""
     mine = [p for p in _mine() if p["account"] == account_id and p["status"] in OPEN + ("posted",)]
@@ -140,13 +167,25 @@ def _next_slot(account_id, gap_min, cap, platform="", is_short=True):
     plat_floor = 0 if not qcfg.get("strict_floor", True) else PLATFORM_GAPS.get(platform, 0)
     eff_gap = max(10 if is_short else 30, int(gap_min), plat_floor)
     t = max(time.time(), max((p.get("posted_at") or p["due_at"] for p in mine), default=0) + eff_gap * 60)
+    if not is_short and platform == "youtube":
+        t = _snap_long_window(t)
     plat_cap = PLATFORM_CAPS.get(platform, 0)
     eff_cap = min(cap, plat_cap) if (cap and cap > 0 and plat_cap) else (plat_cap or cap)
     short_mine = [p for p in mine if _is_short_post(p)] if is_short else []
     long_cap = _dyn_long_cap()
     for _ in range(96):
         moved = False
-        if eff_cap and eff_cap > 0:
+        if not is_short and platform == "youtube":
+            snapped = _snap_long_window(t)
+            if snapped > t:
+                t = snapped
+                moved = True
+        elif is_short and platform == "youtube" and qcfg.get("yt_prime_windows"):
+            snapped = _snap_yt_short_window(t)
+            if snapped > t:
+                t = snapped
+                moved = True
+        if not moved and eff_cap and eff_cap > 0:
             if platform == "tiktok":
                 win = [p.get("posted_at") or p["due_at"] for p in mine if t - (p.get("posted_at") or p["due_at"]) < 86400]
                 if len(win) >= eff_cap:
@@ -155,7 +194,7 @@ def _next_slot(account_id, gap_min, cap, platform="", is_short=True):
             else:
                 if sum(1 for p in mine if _day(p.get("posted_at") or p["due_at"]) == _day(t)) >= eff_cap:
                     lt = time.localtime(t + 86400)
-                    t = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 6, 0, 0, 0, 0, -1))
+                    t = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 12 if (not is_short and platform == "youtube") else 8, 0 if (not is_short and platform == "youtube") else 30, 0, 0, 0, -1))
                     moved = True
         if not moved and is_short:
             pk, nxt_p = _period_info(t)
@@ -204,13 +243,55 @@ def _is_long_post(p) -> bool:
     return clip.get("clip_kind") == "long" or (clip.get("end", 0) - clip.get("start", 0)) >= 180
 
 
-def _interleave_by_creator(items: list[dict]) -> list[dict]:
-    """Order items round-robin across creators while preserving each creator's internal/series order."""
-    buckets: dict[str, list[dict]] = {}
+_PART_TITLE_RE = re.compile(r"\(\s*Part(?:e)?\s*(\d+)\s*/\s*(\d+)\s*\)", re.I)
+
+
+def _infer_series_key(p: dict) -> tuple[str | None, int]:
+    """Return (series_group_key, part_index) from explicit metadata or fallback '(Parte X/Y)' title parsing."""
+    sid = p.get("series_id")
+    idx = int(p.get("part_index") or 0)
+    if sid:
+        return str(sid), idx or 1
+    title = str(p.get("title") or "")
+    m = _PART_TITLE_RE.search(title)
+    if m:
+        part_num = int(m.group(1))
+        base = re.sub(r"\s+", " ", _PART_TITLE_RE.sub("", title)).strip().lower()
+        return f"title:{p.get('job') or ''}:{base}", part_num
+    return None, 0
+
+
+def _interleave_by_creator(items: list[dict], hype_first: bool = False) -> list[dict]:
+    """Order items round-robin across creators while keeping every multi-part series together
+    as one atomic chronological block (Parte 1 -> Parte 2 -> ... -> Parte N).
+
+    When `hype_first=True`, newer series and standalone clips are prioritized newest-first
+    so trending topics do not sit behind weeks of older backlog.
+    """
+    buckets: dict[str, list[list[dict]]] = {}
+    raw_by_creator: dict[str, list[dict]] = {}
     for p in items:
-        buckets.setdefault(p.get("creator") or "", []).append(p)
-    for q in buckets.values():
-        q.sort(key=lambda x: (x.get("series_id") or "", x.get("part_index") or 0, x.get("created", 0)))
+        raw_by_creator.setdefault(p.get("creator") or "", []).append(p)
+    for cid, q in raw_by_creator.items():
+        series_groups: dict[str, list[dict]] = {}
+        units: list[tuple[float, list[dict]]] = []
+        for p in q:
+            sid, _pidx = _infer_series_key(p)
+            if sid:
+                series_groups.setdefault(sid, []).append(p)
+            else:
+                ts = float(p.get("made_at") or p.get("created") or 0) if hype_first else float(p.get("created") or 0)
+                units.append((ts, [p]))
+        for grp in series_groups.values():
+            grp.sort(key=lambda x: (_infer_series_key(x)[1], x.get("created", 0)))
+            ts = (
+                max(float(x.get("made_at") or x.get("created") or 0) for x in grp)
+                if hype_first
+                else min(float(x.get("created") or 0) for x in grp)
+            )
+            units.append((ts, grp))
+        units.sort(key=lambda u: -u[0] if hype_first else u[0])
+        buckets[cid] = [grp for _, grp in units]
     out = []
     order = list(buckets.keys())
     while order:
@@ -218,7 +299,7 @@ def _interleave_by_creator(items: list[dict]) -> list[dict]:
         for cid in order:
             q = buckets[cid]
             if q:
-                out.append(q.pop(0))
+                out.extend(q.pop(0))
             if q:
                 nxt_order.append(cid)
         order = nxt_order
@@ -233,7 +314,7 @@ def rebalance_account(account_id: str, gap_min: int = 90, cap: int = 12):
         if len(sched) <= 1:
             return
         today_str = _day(time.time())
-        pinned = [p for p in sched if p.get("boost_day") == today_str]
+        pinned = [p for p in sched if p.get("boost_day") == today_str or p.get("manual_now")]
         pinned_ids = {p["id"] for p in pinned}
         unpinned = [p for p in sched if p["id"] not in pinned_ids]
         for p in unpinned:
@@ -250,8 +331,9 @@ def rebalance_account(account_id: str, gap_min: int = 90, cap: int = 12):
         eff_cap = min(cap, plat_cap) if (cap and cap > 0 and plat_cap) else (plat_cap or cap)
         long_cap = _dyn_long_cap()
         long_gap = _dyn_long_gap()
-        longs = _interleave_by_creator([p for p in unpinned if _is_long_post(p)])
-        shorts = _interleave_by_creator([p for p in unpinned if not _is_long_post(p)])
+        hype_first = bool(qcfg.get("hype_first", False))
+        longs = _interleave_by_creator([p for p in unpinned if _is_long_post(p)], hype_first=hype_first)
+        shorts = _interleave_by_creator([p for p in unpinned if not _is_long_post(p)], hype_first=hype_first)
         ordered = []
         li, si = 0, 0
         long_batch = max(1, long_cap or 1)
@@ -266,7 +348,7 @@ def rebalance_account(account_id: str, gap_min: int = 90, cap: int = 12):
         last_t = max((p.get("posted_at") or p["due_at"] for p in anchors), default=0)
         base_t = max(time.time(), last_t + eff_short_gap * 60) if last_t else time.time()
         t_short = base_t
-        t_long = base_t
+        t_long = _snap_long_window(base_t) if (platform == "youtube" and time.localtime(base_t).tm_hour < 8) else base_t
         day_counts: dict[str, int] = {}
         long_day_counts: dict[str, int] = {}
         period_counts: dict[str, int] = {}
@@ -289,9 +371,29 @@ def rebalance_account(account_id: str, gap_min: int = 90, cap: int = 12):
             t = t_short if is_short else t_long
             for _ in range(120):
                 moved = False
+                if not is_short and platform == "youtube" and (_day(t) != today_str or time.localtime(t).tm_hour < 8 or time.localtime(t).tm_hour >= 21):
+                    snapped = _snap_long_window(t)
+                    if snapped > t:
+                        t = snapped
+                        moved = True
+                elif is_short and platform == "youtube" and qcfg.get("yt_prime_windows"):
+                    snapped = _snap_yt_short_window(t)
+                    if snapped > t:
+                        t = snapped
+                        moved = True
                 for u in sorted(used_slots):
                     if abs(t - u) < slot_gap * 60:
                         t = u + slot_gap * 60
+                        moved = True
+                if not is_short and platform == "youtube" and (_day(t) != today_str or time.localtime(t).tm_hour < 8 or time.localtime(t).tm_hour >= 21):
+                    snapped = _snap_long_window(t)
+                    if snapped > t:
+                        t = snapped
+                        moved = True
+                elif is_short and platform == "youtube" and qcfg.get("yt_prime_windows"):
+                    snapped = _snap_yt_short_window(t)
+                    if snapped > t:
+                        t = snapped
                         moved = True
                 if eff_cap and eff_cap > 0:
                     if platform == "tiktok":
@@ -303,7 +405,7 @@ def rebalance_account(account_id: str, gap_min: int = 90, cap: int = 12):
                         d = _day(t)
                         if day_counts.get(d, 0) >= eff_cap:
                             lt = time.localtime(t + 86400)
-                            t = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 8, 30, 0, 0, 0, -1))
+                            t = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 12 if (not is_short and platform == "youtube") else 8, 0 if (not is_short and platform == "youtube") else 30, 0, 0, 0, -1))
                             moved = True
                 if not moved and is_short:
                     pk, nxt_p = _period_info(t)
@@ -331,12 +433,14 @@ def rebalance_account(account_id: str, gap_min: int = 90, cap: int = 12):
                 step_sec = (max(slot_gap, long_gap) if platform == "youtube" else slot_gap) * 60
                 if platform == "youtube" and (long_cap <= 0 or long_day_counts[d] < long_cap):
                     lt_d = time.localtime(t)
-                    eod_d = time.mktime((lt_d.tm_year, lt_d.tm_mon, lt_d.tm_mday, 23, 15, 0, 0, 0, -1))
-                    rem_slots = max(1, (long_cap - long_day_counts[d] + 1) if long_cap > 0 else 2)
+                    end_h, end_m = (23, 15) if d == today_str and lt_d.tm_hour >= 19 else (20, 45)
+                    eod_d = time.mktime((lt_d.tm_year, lt_d.tm_mon, lt_d.tm_mday, end_h, end_m, 0, 0, 0, -1))
+                    rem_slots = max(1, (long_cap - long_day_counts[d]) if long_cap > 0 else 1)
                     if t + step_sec > eod_d and eod_d - t >= slot_gap * 60:
                         step_sec = max(slot_gap * 60, (eod_d - t) / rem_slots)
-                t_long = t + step_sec
-                if d == _day(t_short):
+                nxt_long = t + step_sec
+                t_long = _snap_long_window(nxt_long) if (platform == "youtube" and (_day(nxt_long) != today_str or time.localtime(nxt_long).tm_hour < 8)) else nxt_long
+                if _day(t) == today_str and _day(t_short) == today_str:
                     t_short = max(t_short, t + eff_short_gap * 60)
             win_times.append(t)
             used_slots.append(t)
@@ -507,6 +611,456 @@ def queue_summary() -> dict:
     }
 
 
+def _bucket_key(p: dict) -> str:
+    plat = str(p.get("platform") or "")
+    if plat == "youtube":
+        return "yt_shorts" if _is_short_post(p) else "yt_long"
+    if plat == "instagram":
+        return "ig_reels"
+    return plat
+
+
+def _day_ordinal(day_str: str) -> int:
+    try:
+        y, m, d = (int(x) for x in day_str.split("-"))
+        import datetime as _dt
+        return _dt.date(y, m, d).toordinal()
+    except Exception:
+        return 0
+
+
+def _add_days(day_str: str, n: int) -> str:
+    import datetime as _dt
+    y, m, d = (int(x) for x in day_str.split("-"))
+    return (_dt.date(y, m, d) + _dt.timedelta(days=max(0, int(n)))).isoformat()
+
+
+def _hype_risk(days_remaining: int, queued_total: int) -> str:
+    if queued_total <= 0:
+        return "empty"
+    if days_remaining <= 5:
+        return "ok"
+    if days_remaining <= 14:
+        return "warn"
+    return "high"
+
+
+def expedite_post(pid: str) -> dict:
+    """Move a scheduled post into today's earliest safe slot ('Furar fila / Postar hoje')."""
+    now = time.time()
+    lt = time.localtime(now)
+    today_str = _day(now)
+    eod = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 23, 50, 0, 0, 0, -1))
+    if eod <= now + 180:
+        raise ValueError("Muito perto da meia-noite para antecipar uma postagem hoje.")
+
+    target = None
+    with _lock:
+        mine = _mine()
+        p = next((x for x in mine if x.get("id") == pid and x.get("status") == "scheduled"), None)
+        if not p:
+            raise ValueError("Postagem agendada não encontrada.")
+        acc_id = p.get("account")
+        plat = str(p.get("platform") or "")
+        is_short = _is_short_post(p)
+        c = creators.get(p.get("creator")) or creators.DEFAULTS
+        eff_gap = _eff_gap(plat, c["post_gap_min"], is_short=is_short)
+        min_safe_gap = min(eff_gap, 25)
+        taken = sorted(
+            (x.get("posted_at") or x.get("due_at") or 0)
+            for x in mine
+            if x.get("account") == acc_id and x.get("id") != pid
+            and x.get("status") in ("posted", "posting", "scheduled")
+            and _day(x.get("posted_at") or x.get("due_at") or 0) == today_str
+        )
+        slot = now + 150.0
+        for u in taken:
+            if abs(slot - u) < min_safe_gap * 60:
+                slot = u + min_safe_gap * 60
+        if slot > eod:
+            slot = max(now + 150.0, eod - 60.0)
+        p["due_at"] = round(slot, 1)
+        p["boost_day"] = today_str
+        target = p
+        _save()
+
+    _mirror(target)
+    ctx.bump()
+    return {
+        "ok": True,
+        "id": pid,
+        "day": today_str,
+        "due_at": target["due_at"],
+        "time": time.strftime("%H:%M", time.localtime(target["due_at"])),
+        "title": target.get("title") or "Clip",
+    }
+
+
+def _preset_cfg(preset: str) -> dict:
+    p = str(preset or "").strip().lower()
+    if p == "weekend":
+        return {"short_period_cap": 4, "short_daily_cap": 10, "short_gap_min": 55,
+                "long_daily_cap": 4, "long_gap_min": 150, "strict_floor": False}
+    if p == "turbo":
+        return {"short_period_cap": 6, "short_daily_cap": 14, "short_gap_min": 35,
+                "long_daily_cap": 6, "long_gap_min": 90, "strict_floor": False}
+    if p == "normal":
+        return dict(accounts.QUEUE_DEFAULTS)
+    return {}
+
+
+def _effective_rates_for_cfg(qcfg: dict, prefs: dict) -> dict[str, dict]:
+    """Compute realistic per-bucket daily throughput & gap for a given queue_cfg without mutating state."""
+    strict = bool(qcfg.get("strict_floor", True))
+    short_daily = int(qcfg.get("short_daily_cap") or 0)
+    short_period = int(qcfg.get("short_period_cap") if qcfg.get("short_period_cap") is not None else SHORT_PERIOD_CAP)
+    short_gap_cfg = int(qcfg.get("short_gap_min") or 0)
+    long_cap = max(0, int(qcfg.get("long_daily_cap", LONG_DAILY_CAP)))
+    long_gap = max(30, int(qcfg.get("long_gap_min", 240)))
+
+    def _period_sum() -> int:
+        if short_daily > 0:
+            return short_daily
+        if short_period <= 0:
+            return 24
+        if short_period == SHORT_PERIOD_CAP:
+            return sum(_PERIOD_SHORT_CAPS)  # 1 + 2 + 2 + 2 = 7
+        return short_period * 4
+
+    out: dict[str, dict] = {}
+    for plat in ("youtube", "instagram", "tiktok"):
+        pp = prefs.get(plat) or {}
+        base_gap = int(pp.get("gap_min") or PLATFORM_GAPS.get(plat, 90))
+        base_cap = int(pp.get("daily_cap") or 12)
+        if short_gap_cfg >= 10:
+            eff_gap = max(10 if plat != "tiktok" else 20, short_gap_cfg)
+        elif strict:
+            eff_gap = max(PLATFORM_GAPS.get(plat, 90), base_gap)
+        else:
+            eff_gap = max(10 if plat != "tiktok" else 20, base_gap)
+
+        plat_cap = PLATFORM_CAPS.get(plat, 0)
+        want_cap = short_daily if short_daily > 0 else base_cap
+        eff_cap = min(want_cap, plat_cap) if plat_cap else want_cap
+        phys_cap = max(1, 1440 // max(10, eff_gap))
+        rate = max(1, min(eff_cap, _period_sum(), phys_cap))
+        if plat == "youtube":
+            l_gap = max(30, long_gap)
+            l_phys = max(1, 1440 // l_gap)
+            l_rate = max(1, min(long_cap or eff_cap, eff_cap, l_phys)) if long_cap != 0 else max(1, min(eff_cap, l_phys))
+            out["yt_long"] = {"rate": l_rate, "gap_min": l_gap, "account_cap": eff_cap}
+            out["yt_shorts"] = {"rate": rate, "gap_min": eff_gap, "account_cap": eff_cap}
+        elif plat == "instagram":
+            out["ig_reels"] = {"rate": rate, "gap_min": eff_gap, "account_cap": eff_cap}
+        else:
+            out["tiktok"] = {"rate": rate, "gap_min": eff_gap, "account_cap": eff_cap}
+    return out
+
+
+def _project_days(queued: int, rate: int, *, shared_long_queued: int = 0, shared_long_rate: int = 0, account_cap: int = 0) -> int:
+    """Project days to clear `queued` items (modeling shared YouTube daily cap between Longs and Shorts)."""
+    if queued <= 0:
+        return 0
+    if shared_long_queued > 0 and shared_long_rate > 0 and account_cap > 0:
+        long_days = (shared_long_queued + shared_long_rate - 1) // shared_long_rate
+        shorts_during_long = max(1, min(rate, account_cap - shared_long_rate))
+        consumed = long_days * shorts_during_long
+        if queued <= consumed:
+            return (queued + shorts_during_long - 1) // shorts_during_long
+        rem = queued - consumed
+        after_rate = max(1, min(rate, account_cap))
+        return long_days + (rem + after_rate - 1) // after_rate
+    return (queued + max(1, rate) - 1) // max(1, rate)
+
+
+def calendar_data(month: str = "", platform: str = "all", creator: str = "") -> dict:
+    """Monthly calendar aggregation + per-platform runway & hype risk analysis."""
+    import calendar as _cal
+
+    now = time.time()
+    today_str = _day(now)
+    today_ord = _day_ordinal(today_str)
+    req_month = str(month or "").strip()
+    if len(req_month) != 7 or req_month[4] != "-":
+        req_month = today_str[:7]
+    try:
+        yr, mo = int(req_month[:4]), int(req_month[5:7])
+        if not (2000 <= yr <= 2100 and 1 <= mo <= 12):
+            raise ValueError
+    except ValueError:
+        yr, mo = int(today_str[:4]), int(today_str[5:7])
+        req_month = f"{yr:04d}-{mo:02d}"
+
+    plat_f = str(platform or "all").strip().lower()
+    if plat_f not in ("all", "youtube", "instagram", "tiktok"):
+        plat_f = "all"
+    creator_f = str(creator or "").strip()
+
+    st = accounts.public_settings()
+    paused_global = bool(st.get("paused"))
+    paused_plats = set(st.get("paused_platforms") or [])
+    qcfg = accounts.queue_cfg()
+    prefs = accounts.platform_prefs()
+    rates = _effective_rates_for_cfg(qcfg, prefs)
+    mine = _mine()
+
+    all_creators = {c["id"]: c["name"] for c in creators.all_creators()}
+
+    # 1. Runway across all 4 buckets (always unfiltered so operator sees global health)
+    bucket_meta = {
+        "yt_shorts": ("YouTube Shorts", "youtube"),
+        "yt_long": ("YouTube Longos", "youtube"),
+        "ig_reels": ("Instagram Reels", "instagram"),
+        "tiktok": ("TikTok", "tiktok"),
+    }
+    runway = {}
+    last_day_tags: dict[str, list[str]] = {}
+    for bk, (label, plat) in bucket_meta.items():
+        open_rows = [p for p in mine if p.get("status") in OPEN and _bucket_key(p) == bk]
+        posted_today = [p for p in mine if p.get("status") == "posted" and _bucket_key(p) == bk and _day(p.get("posted_at") or p.get("due_at") or 0) == today_str]
+        due_today = [p for p in open_rows if _day(p.get("due_at") or now) <= today_str]
+        overdue = [p for p in open_rows if (p.get("due_at") or 0) < now - 120]
+        days_list = sorted({_day(p.get("due_at") or now) for p in open_rows})
+        first_day = days_list[0] if days_list else ""
+        last_day = days_list[-1] if days_list else ""
+        if last_day:
+            last_day_tags.setdefault(last_day, []).append(bk)
+        days_rem = max(0, _day_ordinal(last_day) - today_ord + 1) if last_day else 0
+        ages = [max(0.0, ((p.get("due_at") or now) - (p.get("made_at") or p.get("created") or now)) / 86400.0) for p in open_rows]
+        avg_age = round(sum(ages) / len(ages), 1) if ages else 0.0
+        max_age = round(max(ages), 1) if ages else 0.0
+        r_info = rates[bk]
+        api_note = ""
+        if plat == "tiktok":
+            api_note = "Teto API TikTok: 14 posts/24h rolantes."
+        elif plat == "youtube":
+            api_note = "Cota compartilhada entre Shorts e Longos no YouTube."
+        elif plat == "instagram":
+            api_note = "Reels até 90s; intervalo seguro >= 40 min."
+        runway[bk] = {
+            "label": label,
+            "platform": plat,
+            "queued_total": len(open_rows),
+            "posted_today": len(posted_today),
+            "due_today": len(due_today),
+            "overdue": len(overdue),
+            "paused": bool(paused_global or plat in paused_plats),
+            "effective_daily_cap": r_info["rate"],
+            "effective_gap_min": r_info["gap_min"],
+            "first_day": first_day,
+            "last_day": last_day,
+            "distinct_days": len(days_list),
+            "days_remaining": days_rem,
+            "avg_age_days": avg_age,
+            "max_age_days": max_age,
+            "hype_risk": _hype_risk(days_rem, len(open_rows)),
+            "api_note": api_note,
+        }
+
+    # 2. Month grid aggregation (respecting platform/creator filters)
+    days_map: dict[str, dict] = {}
+    months_set = {today_str[:7], req_month}
+    for p in mine:
+        stt = p.get("status")
+        if stt not in ("scheduled", "posting", "posted", "failed"):
+            continue
+        if plat_f != "all" and p.get("platform") != plat_f:
+            continue
+        if creator_f and (p.get("creator") or "") != creator_f:
+            continue
+        ts = (p.get("posted_at") or p.get("due_at") or 0) if stt == "posted" else (p.get("due_at") or p.get("created") or 0)
+        if not ts:
+            continue
+        d_str = _day(ts)
+        months_set.add(d_str[:7])
+        if d_str[:7] != req_month:
+            continue
+        cell = days_map.setdefault(d_str, {
+            "date": d_str,
+            "yt_shorts": 0, "yt_long": 0, "ig_reels": 0, "tiktok": 0,
+            "posted": 0, "scheduled": 0, "failed": 0, "overdue": 0, "total": 0,
+            "last_day_for": [],
+        })
+        bk = _bucket_key(p)
+        if bk in ("yt_shorts", "yt_long", "ig_reels", "tiktok"):
+            cell[bk] += 1
+        if stt == "posted":
+            cell["posted"] += 1
+        elif stt == "failed":
+            cell["failed"] += 1
+        else:
+            cell["scheduled"] += 1
+            if ts < now - 120:
+                cell["overdue"] += 1
+        cell["total"] += 1
+
+    for d_str, tags in last_day_tags.items():
+        if d_str[:7] == req_month and d_str in days_map:
+            days_map[d_str]["last_day_for"] = tags
+
+    first_wd, num_days = _cal.monthrange(yr, mo)  # Monday=0..Sunday=6
+    # Convert to Sunday=0..Saturday=6 for PT-BR calendar grid
+    first_wd_sun = (first_wd + 1) % 7
+
+    return {
+        "today": today_str,
+        "month": req_month,
+        "year": yr,
+        "month_num": mo,
+        "first_weekday_sun": first_wd_sun,
+        "days_in_month": num_days,
+        "paused": paused_global,
+        "paused_platforms": sorted(paused_plats),
+        "queue_cfg": qcfg,
+        "platform_prefs": prefs,
+        "runway": runway,
+        "days": days_map,
+        "months_with_posts": sorted(months_set),
+        "creators": [{"id": k, "name": v} for k, v in sorted(all_creators.items(), key=lambda x: x[1].lower())],
+    }
+
+
+def calendar_day(day_str: str, platform: str = "all", creator: str = "") -> dict:
+    """Return chronological items scheduled/posted/failed on one specific YYYY-MM-DD date."""
+    d_req = str(day_str or "").strip()
+    if len(d_req) != 10 or d_req[4] != "-" or d_req[7] != "-":
+        raise ValueError("Data inválida (use YYYY-MM-DD).")
+    plat_f = str(platform or "all").strip().lower()
+    creator_f = str(creator or "").strip()
+    today_str = _day(time.time())
+    all_creators = {c["id"]: c["name"] for c in creators.all_creators()}
+
+    items = []
+    for p in _mine():
+        stt = p.get("status")
+        if stt not in ("scheduled", "posting", "posted", "failed"):
+            continue
+        if plat_f != "all" and p.get("platform") != plat_f:
+            continue
+        if creator_f and (p.get("creator") or "") != creator_f:
+            continue
+        ts = (p.get("posted_at") or p.get("due_at") or 0) if stt == "posted" else (p.get("due_at") or p.get("created") or 0)
+        if not ts or _day(ts) != d_req:
+            continue
+        made = p.get("made_at") or p.get("created") or ts
+        age_days = round(max(0.0, (ts - made) / 86400.0), 1)
+        items.append({
+            "id": p.get("id"),
+            "job": p.get("job"),
+            "clip": p.get("clip"),
+            "title": p.get("title") or "Clip",
+            "creator": p.get("creator") or "",
+            "creator_name": all_creators.get(p.get("creator") or "", "Sem criador"),
+            "platform": p.get("platform") or "",
+            "account": p.get("account") or "",
+            "account_name": p.get("account_name") or "",
+            "format": p.get("format") or "9:16",
+            "bucket": _bucket_key(p),
+            "status": stt,
+            "time": time.strftime("%H:%M", time.localtime(ts)),
+            "ts": ts,
+            "age_days_at_post": age_days,
+            "boosted": bool(p.get("boost_day") == d_req),
+            "score": p.get("score") or 0,
+            "url": p.get("url") or "",
+            "error": p.get("error") or "",
+            "series_id": p.get("series_id"),
+            "part_index": p.get("part_index"),
+            "can_expedite": bool(stt == "scheduled" and d_req > today_str),
+        })
+    items.sort(key=lambda x: (x["ts"], x["platform"]))
+    return {"date": d_req, "today": today_str, "count": len(items), "items": items}
+
+
+def simulate_pacing(patch: dict | None) -> dict:
+    """Dry-run pacing simulation comparing current runway vs candidate preset/custom limits (read-only)."""
+    b = patch if isinstance(patch, dict) else {}
+    cur_cfg = accounts.queue_cfg()
+    prefs = accounts.platform_prefs()
+    base_patch = _preset_cfg(b.get("preset") or "")
+    merged_patch = {**base_patch, **{k: b[k] for k in accounts.QUEUE_DEFAULTS if k in b and b[k] is not None}}
+    sim_cfg = accounts._clean_queue_cfg(cur_cfg, merged_patch)
+
+    cur_rates = _effective_rates_for_cfg(cur_cfg, prefs)
+    sim_rates = _effective_rates_for_cfg(sim_cfg, prefs)
+
+    now = time.time()
+    today_str = _day(now)
+    today_ord = _day_ordinal(today_str)
+    mine = _mine()
+    open_by_bk = {bk: [p for p in mine if p.get("status") in OPEN and _bucket_key(p) == bk] for bk in ("yt_shorts", "yt_long", "ig_reels", "tiktok")}
+
+    buckets_out = {}
+    for bk, label in (
+        ("yt_shorts", "YouTube Shorts"),
+        ("yt_long", "YouTube Longos"),
+        ("ig_reels", "Instagram Reels"),
+        ("tiktok", "TikTok"),
+    ):
+        rows = open_by_bk[bk]
+        q_n = len(rows)
+        last_cur = max((_day(p.get("due_at") or now) for p in rows), default="")
+        cur_days = max(0, _day_ordinal(last_cur) - today_ord + 1) if last_cur else 0
+
+        if bk == "yt_shorts":
+            sim_days = _project_days(
+                q_n,
+                sim_rates[bk]["rate"],
+                shared_long_queued=len(open_by_bk["yt_long"]),
+                shared_long_rate=sim_rates["yt_long"]["rate"],
+                account_cap=sim_rates["yt_shorts"]["account_cap"],
+            )
+        else:
+            sim_days = _project_days(q_n, sim_rates[bk]["rate"])
+
+        sim_last = _add_days(today_str, max(0, sim_days - 1)) if q_n > 0 else ""
+        buckets_out[bk] = {
+            "label": label,
+            "queued_total": q_n,
+            "current_rate": cur_rates[bk]["rate"],
+            "current_gap_min": cur_rates[bk]["gap_min"],
+            "current_days": cur_days,
+            "current_last_day": last_cur,
+            "sim_rate": sim_rates[bk]["rate"],
+            "sim_gap_min": sim_rates[bk]["gap_min"],
+            "sim_days": sim_days,
+            "sim_last_day": sim_last,
+            "days_saved": cur_days - sim_days,
+            "sim_hype_risk": _hype_risk(sim_days, q_n),
+        }
+
+    warnings = []
+    tt_rate = sim_rates["tiktok"]["rate"]
+    tt_gap = sim_rates["tiktok"]["gap_min"]
+    if tt_rate >= PLATFORM_CAPS["tiktok"]:
+        warnings.append({"level": "warn", "platform": "tiktok", "text": f"TikTok no teto máximo seguro ({tt_rate}/24h). Acima de 14–15/24h a API aplica bloqueio spam_risk."})
+    if tt_gap < 35:
+        warnings.append({"level": "bad", "platform": "tiktok", "text": f"Intervalo de {tt_gap} min no TikTok é muito curto; recomendado >= 35 min."})
+
+    yt_combined = sim_rates["yt_long"]["rate"] + min(sim_rates["yt_shorts"]["rate"], max(0, sim_rates["yt_shorts"]["account_cap"] - sim_rates["yt_long"]["rate"]))
+    if yt_combined > 6:
+        warnings.append({"level": "warn", "platform": "youtube", "text": f"YouTube projetado em até {yt_combined} envios/dia (Longos+Shorts). A cota padrão da API v3 (10.000 u/dia) suporta ~6 uploads/dia salvo se o projeto Google Cloud tiver cota expandida."})
+    if sim_rates["yt_shorts"]["gap_min"] < 30:
+        warnings.append({"level": "warn", "platform": "youtube", "text": f"Gap de {sim_rates['yt_shorts']['gap_min']} min nos Shorts pode causar canibalização de entregas."})
+
+    ig_gap = sim_rates["ig_reels"]["gap_min"]
+    ig_rate = sim_rates["ig_reels"]["rate"]
+    if ig_gap < 35:
+        warnings.append({"level": "warn", "platform": "instagram", "text": f"Gap de {ig_gap} min no Instagram Reels está abaixo do recomendado (>= 35–45 min)."})
+    elif ig_rate > 12:
+        warnings.append({"level": "warn", "platform": "instagram", "text": f"Instagram Reels em {ig_rate}/dia pode gerar fadiga de alcance; ideal entre 7 e 12/dia."})
+
+    if sim_cfg.get("hype_first"):
+        warnings.append({"level": "ok", "platform": "all", "text": "Modo Hype ativo: novos clipes furam a fila automaticamente (séries mantêm ordem 1..N)."})
+
+    return {
+        "current_cfg": cur_cfg,
+        "simulated_cfg": sim_cfg,
+        "buckets": buckets_out,
+        "warnings": warnings,
+    }
+
+
 def enqueue(job, clip, account_ids, now=False) -> list:
     if _is_music_blocked_long(clip):
         return []
@@ -528,6 +1082,24 @@ def enqueue(job, clip, account_ids, now=False) -> list:
             if any(p["job"] == job["id"] and p["clip"] == clip["id"] and p["account"] == aid
                    and p["status"] in OPEN + ("posted",) for p in _mine()):
                 continue  # never post the same clip to the same account twice
+            if not now and is_short and clip.get("clip_kind") != "series":
+                c_s, c_e = float(clip.get("start") or 0), float(clip.get("end") or 0)
+                c_span = max(1.0, c_e - c_s)
+                if c_s > 0.0:
+                    clips_by_id = {x["id"]: x for x in (job.get("clips") or [])}
+                    dup = False
+                    for p in _mine():
+                        if p["job"] == job["id"] and p["account"] == aid and p["status"] in OPEN + ("posted",):
+                            other = clips_by_id.get(p["clip"])
+                            if other and other.get("format", "9:16") != "16:9" and other.get("clip_kind") != "long":
+                                o_s, o_e = float(other.get("start") or 0), float(other.get("end") or 0)
+                                if o_s > 0.0:
+                                    ov = min(c_e, o_e) - max(c_s, o_s)
+                                    if ov > 0.35 * min(c_span, max(1.0, o_e - o_s)):
+                                        dup = True
+                                        break
+                    if dup:
+                        continue  # skip duplicate overlapping cut from the same job on this account
             eff_gap = _eff_gap(acc["platform"], c["post_gap_min"], is_short=is_short)
             eff_cap = _eff_cap(acc["platform"], c["daily_cap"], is_short=is_short)
             due = time.time() if now else _next_slot(aid, eff_gap, eff_cap, acc["platform"], is_short=is_short)
@@ -564,6 +1136,13 @@ def on_clip_ready(job, clip):
     """Called once when a clip first finishes rendering."""
     c = creators.get(job["creator"])
     if not c or not c["autopost"] or not c["accounts"]:
+        return
+    if job.get("off_topic"):
+        creators.log(
+            c["id"],
+            f"Auto-post bloqueado (live fora do jogo configurado: {job.get('off_topic_reason') or 'off-topic'}): "
+            f"{clip.get('title') or clip.get('hook')}. Poste manualmente se quiser.",
+        )
         return
     if clip.get("clip_kind") == "series":
         return  # series parts are enqueued in strict 1..N order by enqueue_series
@@ -688,27 +1267,86 @@ def _post(p):
         if not is_short and clip.get("has_music"):
             raise RuntimeError("Vídeo longo bloqueado: contém música (>5s); permitido apenas em Shorts/Reels.")
         if plat == "youtube":
-            from . import covers
-            cov_def = covers.cover_file(job.get("creator"), wide=not is_short)
+            from . import brain, covers
+            cov_def = covers.cover_file(job.get("creator"), wide=True) if not is_short else None
+            yt_title = brain.normalize_natural_title(p.get("title") or title)
             yt_desc = (cap + "\n\n#Shorts") if is_short else cap
-            thumb_path = cov_def or ((Path(job["dir"]) / "clips" / Path(str(clip.get("cover") or "")).name) if (not is_short and clip.get("cover")) else None)
-            rid, url = accounts.youtube_upload(acc, path, title, yt_desc, _caption_tags(clip, plat)[:15], privacy,
-                                               is_short=is_short, thumb_path=thumb_path)
+            if is_short:
+                cov_def_v = covers.cover_file(job.get("creator"), wide=False)
+                if cov_def_v:
+                    dyn_cov = covers.ensure_short_clip_cover(job, clip, path, title=yt_title)
+                    if dyn_cov and covers.should_inject_first_frame(job.get("creator")):
+                        path = covers.ensure_short_first_frame_mp4(path, dyn_cov, clip)
+                thumb_path = None
+            else:
+                dyn_long_cov = covers.ensure_long_clip_cover(job, clip, path, title=yt_title) if cov_def else None
+                thumb_path = (
+                    dyn_long_cov
+                    or cov_def
+                    or ((Path(job["dir"]) / "clips" / Path(str(clip.get("cover") or "")).name) if clip.get("cover") else None)
+                )
+            yt_lang = clip.get("output_lang") or job.get("options", {}).get("output_lang") or config.OUTPUT_LANG
+            rid, url = accounts.youtube_upload(acc, path, yt_title, yt_desc, _caption_tags(clip, plat)[:15], privacy,
+                                               is_short=is_short, thumb_path=thumb_path, lang=yt_lang)
         elif plat == "instagram":
-            from . import covers
+            from . import brain, covers
+            ig_title = brain.normalize_natural_title(p.get("title") or title)
             cov_def = covers.cover_file(job.get("creator"), wide=False)
-            if cov_def:
+            dyn_cov = covers.ensure_short_clip_cover(job, clip, path, title=ig_title) if (is_short and cov_def) else None
+            if dyn_cov and dyn_cov.is_file():
+                cov_name = dyn_cov.name
+                if covers.should_inject_first_frame(job.get("creator")):
+                    path = covers.ensure_short_first_frame_mp4(path, dyn_cov, clip)
+                    if job and job.get("dir") and path.parent != (Path(job["dir"]) / "clips"):
+                        try:
+                            import shutil
+                            shutil.copyfile(str(path), str(Path(job["dir"]) / "clips" / fname))
+                        except OSError:
+                            pass
+                    elif path.name != fname:
+                        try:
+                            import shutil
+                            shutil.copyfile(str(path), str(path.parent / fname))
+                        except OSError:
+                            pass
+            elif cov_def:
                 cov_name = f"_dc_{job['creator']}.jpg" if job.get("creator") else "_dc_global.jpg"
             else:
                 cov_name = Path(str(clip.get("cover") or "")).name if clip.get("cover") else ""
-            rid, url = accounts.instagram_upload(acc, path, f"{title}\n\n{cap}", job["id"] if fname else "",
+            rid, url = accounts.instagram_upload(acc, path, f"{ig_title}\n\n{cap}", job["id"] if fname else "",
                                                  clip_name=fname, cover_name=cov_name)
         elif plat == "tiktok":
-            from . import covers
+            from . import brain, covers, tiktok_browser
+            tt_title = brain.normalize_natural_title(p.get("title") or title)
+            tt_caption = f"{tt_title}\n\n{cap}".strip()
             cov_def = covers.cover_file(job.get("creator"), wide=False)
-            ts_ms = 0 if (cov_def or clip.get("has_default_cover")) else 1000
-            tt_kw = {"cover_timestamp_ms": ts_ms} if ts_ms != 1000 else {}
-            rid, url = accounts.tiktok_upload(acc, path, f"{title}\n\n{cap}", privacy, **tt_kw)
+            if is_short and cov_def:
+                dyn_cov = covers.ensure_short_clip_cover(job, clip, path, title=tt_title)
+                if dyn_cov and covers.should_inject_first_frame(job.get("creator")):
+                    path = covers.ensure_short_first_frame_mp4(path, dyn_cov, clip)
+            tt_mode = str(_plat_merged("tiktok").get("publish_mode") or "api_inbox")
+            use_browser = acc.get("mode") == "browser" or tt_mode == "browser" or (
+                tt_mode == "hybrid" and tiktok_browser.status(p["user"]).get("connected")
+            )
+            if use_browser:
+                try:
+                    rid, url = tiktok_browser.upload_video(p["user"], path, tt_caption, privacy=privacy)
+                    p["inbox_done"] = True
+                    p["inbox_done_at"] = time.time()
+                    p["published_via"] = "browser"
+                except tiktok_browser.SessionRequiredError:
+                    if tt_mode == "hybrid" and acc.get("access_token"):
+                        cov_def = covers.cover_file(job.get("creator"), wide=False)
+                        ts_ms = 0 if (cov_def or clip.get("has_default_cover")) else 1000
+                        tt_kw = {"cover_timestamp_ms": ts_ms} if ts_ms != 1000 else {}
+                        rid, url = accounts.tiktok_upload(acc, path, tt_caption, privacy, **tt_kw)
+                    else:
+                        raise
+            else:
+                cov_def = covers.cover_file(job.get("creator"), wide=False)
+                ts_ms = 0 if (cov_def or clip.get("has_default_cover")) else 1000
+                tt_kw = {"cover_timestamp_ms": ts_ms} if ts_ms != 1000 else {}
+                rid, url = accounts.tiktok_upload(acc, path, tt_caption, privacy, **tt_kw)
         else:
             raise RuntimeError("That kind of account is no longer supported.")
         p.update(status="posted", posted_at=time.time(), remote_id=rid, url=url, error=None)
@@ -766,16 +1404,15 @@ def _series_blocked(p) -> bool:
         clip = next((c for c in job["clips"] if c["id"] == p["clip"]), None) if job else None
     if clip and clip.get("status") in ("queued", "rendering"):
         return True
-    sid, idx = p.get("series_id"), p.get("part_index")
+    sid, idx = _infer_series_key(p)
     if not sid or not idx or idx <= 1:
         return False
     with _lock:
         for other in _posts:
-            if (other.get("user") == p.get("user")
-                    and other.get("account") == p.get("account")
-                    and other.get("series_id") == sid
-                    and (other.get("part_index") or 0) < idx
-                    and other.get("status") in ("scheduled", "posting", "failed")):
+            if other.get("user") != p.get("user") or other.get("account") != p.get("account"):
+                continue
+            o_sid, o_idx = _infer_series_key(other)
+            if o_sid == sid and 0 < o_idx < idx and other.get("status") in ("scheduled", "posting", "failed"):
                 return True
     return False
 
@@ -804,17 +1441,31 @@ def _run():
                         mine_acc = [x for x in _mine() if x["account"] == p["account"] and x["status"] in ("posting", "posted")]
                         last_t = max((x.get("posted_at") or x["due_at"] for x in mine_acc), default=0)
                         now_t = time.time()
-                        is_boosted = p.get("boost_day") == _day(now_t)
+                        today_str = _day(now_t)
+                        is_boosted = p.get("boost_day") == today_str
                         cur_pk = _period_info(now_t)[0]
                         p_cap = _dyn_period_cap(int(cur_pk.rsplit(":", 1)[-1]))
                         period_hits = sum(
                             1 for x in mine_acc
                             if _is_short_post(x) and _period_info(x.get("posted_at") or x["due_at"])[0] == cur_pk
                         ) if is_short else 0
+                        long_cap = _dyn_long_cap()
+                        long_hits = sum(
+                            1 for x in mine_acc
+                            if not _is_short_post(x) and _day(x.get("posted_at") or x["due_at"]) == today_str
+                        ) if (not is_short and plat_k == "youtube") else 0
+                        day_hits = sum(
+                            1 for x in mine_acc
+                            if _day(x.get("posted_at") or x["due_at"]) == today_str
+                        ) if (plat_k != "tiktok" and eff_cap and eff_cap > 0) else 0
                         min_safe_gap = min(eff_gap, 25) if is_boosted else eff_gap
                         hit_gap = bool(last_t and now_t - last_t < min_safe_gap * 60 - 5)
                         hit_period = bool(not is_boosted and is_short and p_cap > 0 and period_hits >= p_cap)
-                        if hit_gap or hit_period:
+                        hit_long_cap = bool(not is_boosted and not is_short and plat_k == "youtube" and long_cap > 0 and long_hits >= long_cap)
+                        hit_day_cap = bool(not is_boosted and plat_k != "tiktok" and eff_cap and eff_cap > 0 and day_hits >= eff_cap)
+                        hit_long_win = bool(not is_boosted and not is_short and plat_k == "youtube" and _snap_long_window(now_t) > now_t)
+                        hit_short_win = bool(not is_boosted and is_short and plat_k == "youtube" and _qcfg().get("yt_prime_windows") and _snap_yt_short_window(now_t) > now_t)
+                        if hit_gap or hit_period or hit_long_cap or hit_day_cap or hit_long_win or hit_short_win:
                             if is_boosted:
                                 with _lock:
                                     if p["status"] == "scheduled":
@@ -836,20 +1487,303 @@ def _run():
                 pass
 
 
+def _record_view_snapshot(p: dict) -> None:
+    """Persist today's cumulative view count on the post so daily view deltas can be tracked over time."""
+    if p.get("views") is None:
+        return
+    try:
+        v = max(0, int(p["views"]))
+    except (TypeError, ValueError):
+        return
+    hist = p.get("views_by_day")
+    if not isinstance(hist, dict):
+        hist = {}
+        p["views_by_day"] = hist
+    today = _day(time.time())
+    hist[today] = v
+    if len(hist) > 120:
+        for old_k in sorted(hist)[:-120]:
+            hist.pop(old_k, None)
+
+
 def _stats_for(recent):
     for aid in {p["account"] for p in recent if p["platform"] == "youtube"}:
         acc = accounts.get(aid)
         if acc:
-            views = accounts.youtube_views(acc, [p["remote_id"] for p in recent if p["account"] == aid])
+            info_map = accounts.youtube_inspect(acc, [p["remote_id"] for p in recent if p["account"] == aid and p.get("remote_id")])
             for p in recent:
-                if p["account"] == aid and p["remote_id"] in views:
-                    p["views"] = views[p["remote_id"]]
+                if p["account"] == aid and p.get("remote_id") in info_map:
+                    meta = info_map[p["remote_id"]]
+                    p["views"] = meta.get("views", p.get("views"))
+                    _record_view_snapshot(p)
+                    for fk in ("likes", "comments", "yt_warning", "blocked_regions", "licensed_content", "rejection_reason", "age_restricted", "upload_status"):
+                        if fk in meta:
+                            p[fk] = meta[fk]
     for p in recent:
         acc = accounts.get(p["account"]) if p["platform"] == "instagram" else None
         if acc:
             v = accounts.instagram_views(acc, p["remote_id"])
             if v is not None:
                 p["views"] = v
+                _record_view_snapshot(p)
+
+
+def refresh_all_views(days: int = 30) -> dict:
+    """Synchronize live views across connected platforms for posted items in the last `days` days."""
+    cutoff = time.time() - max(1, min(365, int(days or 30))) * 86400
+    targets = [
+        p for p in _mine()
+        if p.get("status") == "posted" and p.get("remote_id")
+        and p.get("platform") in ("youtube", "instagram")
+        and (p.get("posted_at") or p.get("due_at") or 0) >= cutoff
+    ]
+    errors = []
+    if targets:
+        yt_t = [p for p in targets if p.get("platform") == "youtube"]
+        ig_t = [p for p in targets if p.get("platform") == "instagram"]
+        if yt_t:
+            try:
+                _stats_for(yt_t)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"YouTube: {str(e)[:120]}")
+        if ig_t:
+            try:
+                _stats_for(ig_t)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"Instagram: {str(e)[:120]}")
+        _save()
+        for p in targets:
+            _mirror(p)
+        ctx.bump()
+    return {
+        "checked": len(targets),
+        "total_views": sum(int(p.get("views") or 0) for p in targets),
+        "errors": errors,
+    }
+
+
+def views_series(
+    days: int = 14,
+    platform: str = "",
+    fmt: str = "",
+    creator: str = "",
+    start_day: str = "",
+    end_day: str = "",
+    mode: str = "posted",
+) -> dict:
+    """Daily views analytics across platforms, formats, creators and date ranges (cohort or daily snapshot delta)."""
+    import datetime as _dt
+
+    now = time.time()
+    today_date = _dt.date.fromtimestamp(now)
+    plat_f = str(platform or "").strip().lower()
+    if plat_f in ("all", "todas"):
+        plat_f = ""
+    fmt_f = str(fmt or "").strip()
+    if fmt_f in ("all", "todos"):
+        fmt_f = ""
+    creator_f = str(creator or "").strip()
+    mode_f = "delta" if str(mode or "").strip().lower() == "delta" else "posted"
+
+    all_posts = _mine()
+    all_cs = creators.all_creators()
+    creator_names = {c["id"]: c["name"] for c in all_cs}
+
+    posted = [p for p in all_posts if p.get("status") == "posted"]
+    # Filter by platform, format, creator
+    filtered = []
+    for p in posted:
+        if plat_f and p.get("platform") != plat_f:
+            continue
+        is_short = _is_short_post(p)
+        p_fmt = "9:16" if is_short else "16:9"
+        if fmt_f and p_fmt != fmt_f:
+            continue
+        if creator_f and (p.get("creator") or "") != creator_f:
+            continue
+        filtered.append((p, is_short))
+
+    def _parse_iso(s: str):
+        try:
+            parts = str(s or "").strip().split("-")
+            if len(parts) == 3:
+                return _dt.date(int(parts[0]), int(parts[1]), int(parts[2]))
+        except ValueError:
+            return None
+        return None
+
+    d_start = _parse_iso(start_day)
+    d_end = _parse_iso(end_day)
+    if d_start and d_end:
+        if d_start > d_end:
+            d_start, d_end = d_end, d_start
+        if (d_end - d_start).days > 365:
+            d_start = d_end - _dt.timedelta(days=365)
+        span_days = (d_end - d_start).days + 1
+    else:
+        raw_days = int(days) if days is not None else 14
+        if raw_days <= 0:
+            earliest = None
+            for p, _ in filtered:
+                ts = p.get("posted_at") or p.get("due_at") or 0
+                if ts > 0:
+                    dt_p = _dt.date.fromtimestamp(ts)
+                    if earliest is None or dt_p < earliest:
+                        earliest = dt_p
+            d_end = today_date
+            d_start = earliest or (today_date - _dt.timedelta(days=13))
+            if (d_end - d_start).days < 6:
+                d_start = d_end - _dt.timedelta(days=6)
+            if (d_end - d_start).days > 365:
+                d_start = d_end - _dt.timedelta(days=365)
+            span_days = (d_end - d_start).days + 1
+        else:
+            span_days = max(1, min(365, raw_days))
+            d_end = today_date
+            d_start = d_end - _dt.timedelta(days=span_days - 1)
+
+    day_keys = [(d_start + _dt.timedelta(days=i)).isoformat() for i in range(span_days)]
+    buckets = {
+        d: {
+            "day": d, "views": 0,
+            "youtube": 0, "instagram": 0, "tiktok": 0,
+            "shorts_views": 0, "longs_views": 0,
+            "posts": 0, "posts_youtube": 0, "posts_instagram": 0, "posts_tiktok": 0,
+            "top_title": "", "top_views": 0,
+        }
+        for d in day_keys
+    }
+
+    has_snapshots = any(isinstance(p.get("views_by_day"), dict) and len(p.get("views_by_day") or {}) >= 2 for p, _ in filtered)
+    top_video = None
+    by_plat_totals = {"youtube": 0, "instagram": 0, "tiktok": 0}
+    posts_by_plat = {"youtube": 0, "instagram": 0, "tiktok": 0}
+    total_posts_in_range = 0
+
+    for p, is_short in filtered:
+        pl = p.get("platform") or ""
+        pt = p.get("posted_at") or p.get("due_at") or 0
+        p_day = _day(pt) if pt else ""
+        v_tot = max(0, int(p.get("views") or 0))
+        if p_day in buckets:
+            b = buckets[p_day]
+            b["posts"] += 1
+            total_posts_in_range += 1
+            if pl in ("youtube", "instagram", "tiktok"):
+                b[f"posts_{pl}"] += 1
+                posts_by_plat[pl] += 1
+            if top_video is None or v_tot > top_video["views"]:
+                top_video = {
+                    "id": p.get("id") or "",
+                    "title": p.get("title") or "Clip",
+                    "views": v_tot,
+                    "likes": int(p.get("likes") or 0),
+                    "platform": pl,
+                    "day": p_day,
+                    "format": "9:16" if is_short else "16:9",
+                    "creator_name": creator_names.get(p.get("creator") or "", ""),
+                    "url": p.get("url") or "",
+                }
+
+        if mode_f == "delta" and isinstance(p.get("views_by_day"), dict) and p["views_by_day"]:
+            snaps = sorted((str(k), max(0, int(v or 0))) for k, v in p["views_by_day"].items())
+            prev_v = 0
+            for s_day, s_val in snaps:
+                gain = max(0, s_val - prev_v)
+                prev_v = max(prev_v, s_val)
+                if s_day in buckets and gain > 0:
+                    b = buckets[s_day]
+                    b["views"] += gain
+                    if pl in ("youtube", "instagram", "tiktok"):
+                        b[pl] += gain
+                        by_plat_totals[pl] += gain
+                    if is_short:
+                        b["shorts_views"] += gain
+                    else:
+                        b["longs_views"] += gain
+                    if gain > b["top_views"]:
+                        b["top_views"] = gain
+                        b["top_title"] = p.get("title") or "Clip"
+        else:
+            if p_day in buckets:
+                b = buckets[p_day]
+                b["views"] += v_tot
+                if pl in ("youtube", "instagram", "tiktok"):
+                    b[pl] += v_tot
+                    by_plat_totals[pl] += v_tot
+                if is_short:
+                    b["shorts_views"] += v_tot
+                else:
+                    b["longs_views"] += v_tot
+                if v_tot > b["top_views"]:
+                    b["top_views"] = v_tot
+                    b["top_title"] = p.get("title") or "Clip"
+
+    series = [buckets[d] for d in day_keys]
+    total_views = sum(x["views"] for x in series)
+    active_days = sum(1 for x in series if x["views"] > 0)
+    peak_row = max(series, key=lambda x: x["views"]) if series else {"day": "", "views": 0}
+    creators_list = sorted(
+        [{"id": c["id"], "name": c["name"]} for c in all_cs],
+        key=lambda x: x["name"].lower(),
+    )
+    return {
+        "filters": {
+            "days": int(days) if days is not None else 14,
+            "platform": plat_f,
+            "format": fmt_f,
+            "creator": creator_f,
+            "start_day": d_start.isoformat(),
+            "end_day": d_end.isoformat(),
+            "mode": mode_f,
+        },
+        "days": series,
+        "summary": {
+            "total_views": total_views,
+            "avg_per_day": round(total_views / max(1, span_days), 1),
+            "active_days": active_days,
+            "span_days": span_days,
+            "total_posts": total_posts_in_range,
+            "peak_day": peak_row["day"] if peak_row["views"] > 0 else "",
+            "peak_views": peak_row["views"],
+            "by_platform": by_plat_totals,
+            "posts_by_platform": posts_by_plat,
+            "top_video": top_video if (top_video and top_video["views"] > 0) else None,
+            "has_snapshots": has_snapshots,
+        },
+        "creators": creators_list,
+    }
+
+
+def refresh_youtube_warnings(days: int = 30) -> dict:
+    """Synchronize live YouTube views, region blocks, age ratings, and copyright signals for posted YouTube videos."""
+    cutoff = time.time() - max(1, int(days)) * 86400
+    yt_posts = [
+        p for p in _mine()
+        if p.get("platform") == "youtube" and p.get("status") == "posted" and p.get("remote_id")
+        and (p.get("posted_at") or p.get("due_at") or 0) >= cutoff
+    ]
+    if yt_posts:
+        _stats_for(yt_posts)
+        _save()
+        for p in yt_posts:
+            _mirror(p)
+        ctx.bump()
+    flagged = [p for p in yt_posts if p.get("yt_warning")]
+    return {
+        "checked": len(yt_posts),
+        "warnings": len(flagged),
+        "flagged": [
+            {
+                "id": p["id"],
+                "title": p.get("title") or "",
+                "url": p.get("url") or "",
+                "warning": p.get("yt_warning") or "",
+                "views": p.get("views") or 0,
+            }
+            for p in flagged[:25]
+        ],
+    }
 
 
 def _stats():
@@ -857,7 +1791,7 @@ def _stats():
         for uid in {p.get("user") for p in _posts if p.get("user")}:
             try:
                 with ctx.as_user(uid):
-                    _stats_for([p for p in _mine() if p["status"] == "posted" and time.time() - p["posted_at"] < 14 * 86400])
+                    _stats_for([p for p in _mine() if p["status"] == "posted" and time.time() - (p.get("posted_at") or 0) < 30 * 86400])
             except Exception:  # noqa: BLE001
                 pass
         _save()
@@ -882,6 +1816,20 @@ def retry(pid):
         p.update(status="scheduled", due_at=time.time(), tries=0, error=None)
         _save()
     _mirror(p)
+
+
+def set_inbox_done(pid: str, done: bool = True) -> dict:
+    """Mark or unmark a TikTok Inbox (or posted) item as manually published after pasting its caption."""
+    with _lock:
+        p = next((p for p in _mine() if p["id"] == pid), None)
+        if not p or p["status"] != "posted":
+            raise ValueError("Only sent/posted items can be marked as published.")
+        p["inbox_done"] = bool(done)
+        p["inbox_done_at"] = time.time() if done else None
+        _save()
+    _mirror(p)
+    ctx.bump()
+    return {"id": p["id"], "inbox_done": p["inbox_done"], "inbox_done_at": p["inbox_done_at"]}
 
 
 def overview() -> dict:
@@ -913,7 +1861,38 @@ def overview() -> dict:
         pl = qp.get("platform") or ""
         if pl in queued_by_platform:
             queued_by_platform[pl] += 1
-    done = sorted((p for p in _posts if p.get("status") in ("posted", "failed")), key=lambda p: -(p.get("posted_at") or p.get("due_at") or 0))[:40]
+    done_all = sorted((p for p in _posts if p.get("status") in ("posted", "failed")), key=lambda p: -(p.get("posted_at") or p.get("due_at") or 0))
+    # Per-platform guarantee so heavy activity/failures on one network never hide TikTok Inbox or Instagram posts
+    seen_ids: set[str] = set()
+    picked_posts: list[dict] = []
+    for pl in ("youtube", "instagram", "tiktok"):
+        for qp in [p for p in queue if p.get("platform") == pl][:80]:
+            if qp["id"] not in seen_ids:
+                seen_ids.add(qp["id"])
+                picked_posts.append(qp)
+    for qp in queue[:180]:
+        if qp["id"] not in seen_ids:
+            seen_ids.add(qp["id"])
+            picked_posts.append(qp)
+    # Always include all uncompleted TikTok Inbox items (oldest-first ready for chronological paste)
+    tt_pending = [
+        p for p in _posts
+        if p.get("platform") == "tiktok" and p.get("status") == "posted" and not p.get("inbox_done")
+    ]
+    tt_pending.sort(key=lambda p: (p.get("posted_at") or p.get("due_at") or 0))
+    for tp in tt_pending[:60]:
+        if tp["id"] not in seen_ids:
+            seen_ids.add(tp["id"])
+            picked_posts.append(tp)
+    for pl in ("youtube", "instagram", "tiktok"):
+        for dp in [p for p in done_all if p.get("platform") == pl][:35]:
+            if dp["id"] not in seen_ids:
+                seen_ids.add(dp["id"])
+                picked_posts.append(dp)
+    for dp in done_all[:40]:
+        if dp["id"] not in seen_ids:
+            seen_ids.add(dp["id"])
+            picked_posts.append(dp)
     default_covers: dict[tuple[str, bool], str] = {}
     for cid_k in [None, *[c["id"] for c in all_cs]]:
         for is_wide in (False, True):
@@ -925,13 +1904,13 @@ def overview() -> dict:
                     f"/api/creators/{cid_k}/cover?v={v}{w_q}" if cid_k else f"/api/cover?v={v}{('&w=1' if is_wide else '')}".replace("?&", "?")
                 )
     show = []
-    for p in queue[:180] + done:
+    for p in picked_posts:
         j_obj, k_obj = clip_meta.get((p.get("job"), p.get("clip")), ({}, {}))
         made_ts = k_obj.get("rendered_at") or k_obj.get("made_at") or p.get("made_at") or j_obj.get("created") or p.get("created") or 0
         queued_ts = p.get("created") or made_ts
         dur = round(max(0.0, float((k_obj.get("end") or 0) - (k_obj.get("start") or 0))), 1)
         tags_lower = {str(t).lower() for t in (k_obj.get("hashtags") or [])}
-        is_opt = bool((p.get("score") or k_obj.get("score") or 0) >= 82 and ("gta6brasil" in tags_lower or k_obj.get("thumb_text")))
+        is_opt = bool((p.get("score") or k_obj.get("score") or 0) >= 82 and (bool(tags_lower) or k_obj.get("thumb_text")))
         plat = p.get("platform", "")
         cr_obj = creator_map.get(p.get("creator")) or creators.DEFAULTS
         title_txt = p.get("title") or k_obj.get("title") or k_obj.get("hook") or "Clip"
@@ -964,6 +1943,14 @@ def overview() -> dict:
             "caption_ready": cap_ready,
             "hashtags_ready": tags_ready,
             "inbox_mode": bool(plat == "tiktok" and p.get("status") == "posted" and "v_inbox" in str(p.get("remote_id") or "")),
+            "published_via": p.get("published_via") or ("browser" if str(p.get("remote_id") or "").startswith("tt_studio_") else ""),
+            "inbox_done": bool(p.get("inbox_done")),
+            "inbox_done_at": p.get("inbox_done_at"),
+            "yt_warning": p.get("yt_warning") or "",
+            "blocked_regions": p.get("blocked_regions") or [],
+            "licensed_content": bool(p.get("licensed_content")),
+            "age_restricted": bool(p.get("age_restricted")),
+            "likes": p.get("likes"),
         })
     # last 14 days, oldest first, for the home graph
     days = [_day(time.time() - 86400 * i) for i in range(13, -1, -1)]
@@ -981,10 +1968,17 @@ def overview() -> dict:
     daily = [{"day": d, "clips": made[d], "posted": posted[d], "views": views[d]} for d in days]
     st = accounts.settings()
     qs = queue_summary()
+    cal_rw = calendar_data()["runway"]
+    yt_warn_cnt = sum(1 for p in _posts if p.get("platform") == "youtube" and p.get("status") == "posted" and p.get("yt_warning"))
+    from . import tiktok_browser
     return {"paused": bool(st.get("paused")), "paused_platforms": list(st.get("paused_platforms") or []),
             "platform_prefs": accounts.platform_prefs(st),
             "queue_cfg": qs["queue_cfg"],
             "queue_stats": qs["stats"],
+            "runway": cal_rw,
+            "yt_warnings_count": yt_warn_cnt,
+            "tiktok_inbox_pending": len(tt_pending),
+            "tiktok_browser": tiktok_browser.status(ctx.uid()),
             "queued_by_platform": queued_by_platform,
             "accounts": accounts.list_accounts(),
             "creators": rows, "posts": show, "daily": daily,
@@ -992,6 +1986,11 @@ def overview() -> dict:
 
 
 def digest_text() -> str:
+    try:
+        from . import reports
+        return reports.render_telegram(reports.get_report())
+    except Exception:  # noqa: BLE001
+        pass
     o = overview()
     lines = ["VICE CUT AI daily summary"]
     for r in o["creators"]:
@@ -1015,6 +2014,9 @@ def start():
     jobs.on_clip_ready.append(on_clip_ready)
     threading.Thread(target=_run, daemon=True).start()
     threading.Thread(target=_stats, daemon=True).start()
+    from . import reports, series_reform
+    series_reform.start()
+    reports.start()
     threading.Thread(target=alerts.digest_loop, args=(digest_text,), daemon=True).start()
     threading.Thread(target=alerts.keep_awake_loop,
                      args=(lambda: bool(live.active()) or any(p["status"] in OPEN for p in _posts),), daemon=True).start()

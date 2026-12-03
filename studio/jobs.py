@@ -108,22 +108,25 @@ _by_user: dict = {}                       # user -> {job id: job}: listing one p
 _lock = threading.RLock()
 on_clip_ready: list = []   # callbacks (job, clip), run once when a clip first finishes
 
-DEFAULTS = {"max_clips": 6, "min_len": 15, "max_len": 60, "style": "bounce", "layout": "blur", "quality": 720,
+DEFAULTS = {"max_clips": 6, "min_len": 15, "max_len": 60, "style": "bounce", "layout": "split_top",
+            "split_ratio": 45, "split_fallback": "crop", "quality": 720,
             "range_start": None, "range_end": None, "captions": True, "output_lang": config.OUTPUT_LANG,
-            "long_mode": "off", "long_min_len": 600, "long_max_len": 1200, "derive_shorts": True, "thumb_mode": "local"}
+            "long_mode": "off", "long_min_len": 600, "long_max_len": 1200, "derive_shorts": True, "thumb_mode": "local",
+            "series_enabled": False, "series_only": False, "series_part_min": 65, "series_part_max": 88}
 
 
 LIMITS = {"max_clips": (1, 20), "min_len": (5, 120), "max_len": (10, 180), "quality": (360, 1080),
-          "long_min_len": (300, 1200), "long_max_len": (600, 1800)}
+          "long_min_len": (300, 1200), "long_max_len": (600, 1800),
+          "series_part_min": (30, 150), "series_part_max": (45, 180)}
 
 
 def clean_options(options) -> dict:
     """Only known settings, each inside its allowed range. Raises ValueError on nonsense."""
     out = {}
     for k, v in (options if isinstance(options, dict) else {}).items():
-        if k in ("captions", "derive_shorts"):
+        if k in ("captions", "derive_shorts", "series_enabled", "series_only"):
             if not isinstance(v, bool):
-                label = "Captions" if k == "captions" else "Derive shorts"
+                label = k.replace("_", " ").capitalize()
                 raise ValueError(f"{label} must be on or off.")
             out[k] = v
             continue
@@ -136,6 +139,10 @@ def clean_options(options) -> dict:
             v = v if v in render.STYLES else DEFAULTS["style"]
         elif k == "layout":
             v = v if v in render.LAYOUTS else DEFAULTS["layout"]
+        elif k == "split_ratio":
+            v = render.clean_split_ratio(v)
+        elif k == "split_fallback":
+            v = render.clean_split_fallback(v)
         elif k == "long_mode":
             v = v if v in ("off", "block", "compile", "both") else DEFAULTS["long_mode"]
         elif k == "thumb_mode":
@@ -313,8 +320,9 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     if c:
         d = creators.root(c["id"]) / ("live" if kind == "live" else "videos") / jid
         base = {**DEFAULTS, **{k: c.get(k, DEFAULTS[k]) for k in (
-            "max_clips", "min_len", "max_len", "style", "layout", "captions", "output_lang",
-            "long_mode", "long_min_len", "long_max_len", "derive_shorts", "thumb_mode")}}
+            "max_clips", "min_len", "max_len", "style", "layout", "split_ratio", "split_fallback", "captions", "output_lang",
+            "long_mode", "long_min_len", "long_max_len", "derive_shorts", "thumb_mode",
+            "series_enabled", "series_only", "series_part_min", "series_part_max")}}
     else:
         d, base, creator = config.user_dir(ctx.uid()) / "jobs" / jid, dict(DEFAULTS), None
     opts = {**base, **clean_options(options)}
@@ -406,9 +414,13 @@ def request_render(jid, cid, changes: dict):
         )
         if not 3 <= new["end"] - new["start"] <= max_dur:
             raise ValueError(f"A clip can be 3 to {max_dur} seconds long.")
-        for k in ("hook", "title", "description", "style", "layout", "thumb_text"):
+        for k in ("hook", "title", "description", "style", "layout", "split_fallback", "thumb_text"):
             if k in changes:
                 new[k] = str(changes[k])[:{"hook": 60, "title": 100, "description": 2000, "thumb_text": 40}.get(k, 20)]
+        if "split_ratio" in changes:
+            new["split_ratio"] = render.clean_split_ratio(changes["split_ratio"])
+        if "split_fallback" in new:
+            new["split_fallback"] = render.clean_split_fallback(new["split_fallback"])
         if new.get("style") not in render.STYLES:
             new["style"] = DEFAULTS["style"]
         if new.get("layout") not in render.LAYOUTS:
@@ -456,6 +468,14 @@ def render_one(job, clip, words):
         if clip.get("segments") and off:
             local["segments"] = [{"start": round(float(s["start"]) - off, 2), "end": round(float(s["end"]) - off, 2)} for s in clip["segments"]]
         is_16_9 = clip.get("format") == "16:9" or clip.get("layout") == "horizontal"
+        if not is_16_9 and clip.get("layout") in render.WEBCAM_LAYOUTS and not clip.get("facecam"):
+            fc = job.get("facecam") or _facecam(job, src_override=src)
+            if fc:
+                clip["facecam"] = fc
+                local["facecam"] = fc
+        o_job = job.get("options") or {}
+        local.setdefault("split_ratio", o_job.get("split_ratio", DEFAULTS["split_ratio"]))
+        local.setdefault("split_fallback", o_job.get("split_fallback", DEFAULTS["split_fallback"]))
         need_caps = False if is_16_9 else clip.get("captions", True)
         near = _caption_words(job, clip, words, off) if need_caps else []
         from . import covers
@@ -491,7 +511,9 @@ def _caption_words(job, clip, words, off):
             roman.needs_roman(w.get("w", "")) for w in clip["fixed_words"]):
         raw = clip["fixed_words"]          # already tidied for this exact span and language: no second AI call
     else:
-        raw = [w for w in words if clip["start"] - 1 <= w["s"] <= clip["end"] + 1]
+        raw = [w for w in words if float(w.get("e", 0)) > clip["start"] + 0.05 and float(w.get("s", 0)) < clip["end"] - 0.05]
+        if not raw:
+            raw = [w for w in words if clip["start"] - 0.25 <= w["s"] <= clip["end"] + 0.25]
         try:
             usage.set_context(job.get("creator"), job.get("title") or "")
             brain._caption_ctx.degraded = False
@@ -613,14 +635,14 @@ def _covers(words: list, start: float, end: float) -> bool:
     return len(inside) >= 25 * minutes and inside[-1]["s"] >= start + 0.85 * (end - start)
 
 
-def _facecam(job) -> list | None:
+def _facecam(job, src_override=None) -> list | None:
     """Where the webcam is in the source: once for the whole video, for every clip of it.
 
     Only a sure answer is used. A box that is a scoreboard drawn over the game would
     put a picture of a scoreboard in the corner of the clip. One frame is also shown to
     the AI, which tells a person from a game character better than any measurement can;
     what it says is measured again on the picture, so it cannot do any harm."""
-    path = job.get("source_path")
+    path = src_override or job.get("source_path")
     if not path or not Path(path).is_file():
         return None
     try:
@@ -640,14 +662,23 @@ def _run_job(job):
     o = job["options"]
     src = job["source"]
     # Which game this is: what the creator set, or what the title says. It decides the extra rules the AI
-    # reads and the tags every post carries.
+    # reads and the tags every post carries. Guard against off-topic/IRL videos on gaming creators.
     game = job.get("game") or ""
+    creator_game = ""
     if not game and job.get("creator"):
         try:
-            game = (creators.get(job["creator"]) or {}).get("game") or ""
+            creator_game = (creators.get(job["creator"]) or {}).get("game") or ""
         except Exception:  # noqa: BLE001
-            game = ""
-    if not game:
+            creator_game = ""
+    if not game and creator_game:
+        off, why = games.is_off_topic(creator_game, title=job.get("title") or src.get("name") or "")
+        if off:
+            job["off_topic"] = True
+            job["off_topic_reason"] = why
+            creators.log(job["creator"], f"Vídeo fora do jogo configurado ({creator_game}): {why}.")
+        else:
+            game = creator_game
+    if not game and not job.get("off_topic"):
         game = games.detect(job["title"], src.get("name"))[0] or ""
     if game and job.get("game") != game:
         job["game"] = game
@@ -677,6 +708,14 @@ def _run_job(job):
             raise RuntimeError("This link is a live stream, so it would never finish downloading. Open the creator, "
                                "put this link under Setup, and press Start recording instead.")
         _set(job, title=meta["title"], uploader=meta["uploader"], duration=meta["duration"])
+        if creator_game and not job.get("off_topic"):
+            off_m, why_m = games.is_off_topic(creator_game, title=meta["title"])
+            if off_m:
+                game = ""
+                job["game"] = ""
+                job["off_topic"] = True
+                job["off_topic_reason"] = why_m
+                creators.log(job["creator"], f"Vídeo fora do jogo configurado ({creator_game}): {why_m}.")
         if not job.get("thumb") and media.save_thumb(d, url=src["url"]):
             _set(job, thumb=True)
         usage.set_context(job["creator"], meta["title"])
@@ -818,7 +857,8 @@ def _run_job(job):
         words += [dict(w, s=round(w["s"] + shift, 2), e=round(w["e"] + shift, 2)) for w in bw]
         (d / "words.json").write_text(json.dumps(words), encoding="utf-8")
         _set(job, stage="Finding the best moments" + where, word_count=len(words))
-        left = int(o["max_clips"]) - len(job["clips"])
+        skip_short_peaks = bool(o.get("series_only") and o.get("long_mode", "off") in ("block", "both"))
+        left = 0 if skip_short_peaks else (int(o["max_clips"]) - len(job["clips"]))
         if left <= 0 or len(bw) < 8:
             job["done_blocks"] = bi + 1
             save(job)
@@ -847,11 +887,12 @@ def _run_job(job):
         for c in found:
             c.update(id=f"clip{len(job['clips']) + 1:02d}", start=round(c["start"] + shift, 2),
                      end=round(c["end"] + shift, 2), style=o["style"], layout=o["layout"],
+                     split_ratio=o.get("split_ratio", DEFAULTS["split_ratio"]),
+                     split_fallback=o.get("split_fallback", DEFAULTS["split_fallback"]),
                      captions=o.get("captions", True), output_lang=o.get("output_lang", config.OUTPUT_LANG),
                      status="queued", version=0)
-            # Only the gameplay layout uses a webcam, so it is only looked for then, and only once: a
-            # stream with no webcam is not looked for again on every clip of it.
-            if o["layout"] == "gameplay" and face is False:
+            # Only webcam layouts use a facecam, so it is looked for once per video.
+            if o["layout"] in render.WEBCAM_LAYOUTS and face is False:
                 face = _facecam(job)
             if face:
                 c["facecam"] = face
@@ -903,12 +944,13 @@ def _span_has_music(words, audio, start: float, end: float, candidate: dict | No
 
 def _spawn_shorts_for_span(job, words, db, lo, span_start: float, span_end: float, base_title: str,
                            base_hashtags: list, game, notes: list, face=None, reason: str = "") -> tuple[list, int, str | None]:
-    """Create 9:16 Shorts/Reels from a segment blocked from long upload due to >5s music."""
+    """Create 9:16 linear series (65-88s) or fallback Shorts from a segment blocked from long upload due to >5s music."""
     o = job["options"]
     out_lang = o.get("output_lang", config.OUTPUT_LANG)
     shift_lo = lo / 16000
-    max_short_len = min(60, max(15, int(o.get("max_len", 60))))
-    min_short_len = min(max_short_len - 5, max(10, int(o.get("min_len", 15))))
+    use_linear_series = bool(o.get("series_enabled") or o.get("series_only"))
+    max_short_len = min(88 if use_linear_series else 60, max(15, int(o.get("series_part_max" if use_linear_series else "max_len", 88 if use_linear_series else 60))))
+    min_short_len = min(max_short_len - 5, max(10, int(o.get("series_part_min" if use_linear_series else "min_len", 65 if use_linear_series else 15))))
     short_cap = min(3, max(1, int(o.get("max_clips", 6))))
     existing = [
         c for c in job["clips"]
@@ -924,7 +966,21 @@ def _spawn_shorts_for_span(job, words, db, lo, span_start: float, span_end: floa
         for w in words if span_start <= w["s"] <= span_end
     ]
     created_raw, tok, model = [], 0, None
-    if len(bw) >= 8:
+    is_series_fallback = False
+    if use_linear_series and bw:
+        sid = f"{job['id']}_mser_{len(job['clips']) + 1}"
+        planned, ser_tok = brain.plan_linear_series(
+            words, span_start, span_end,
+            base_title=base_title, base_hashtags=base_hashtags,
+            part_min=min_short_len, part_max=max_short_len,
+            score=84, game=game, output_lang=out_lang,
+            series_id=sid, uploader=job.get("uploader", ""),
+        )
+        tok += ser_tok
+        if planned:
+            created_raw.extend(planned)
+            is_series_fallback = len(planned) >= 2
+    if not created_raw and not use_linear_series and len(bw) >= 8:
         s0 = max(0, int(span_start - shift_lo))
         s1 = min(len(db), int(span_end - shift_lo) + 1)
         found, ai_sub = brain.find_clips(
@@ -942,14 +998,25 @@ def _spawn_shorts_for_span(job, words, db, lo, span_start: float, span_end: floa
             words, span_start, span_end, base_title=base_title, base_hashtags=base_hashtags,
             part_min=min(40, max_short_len - 10), part_max=max_short_len,
             score=80, game=game, output_lang=out_lang,
-        )[:short_cap]
+        )
+        if not use_linear_series:
+            parts = parts[:short_cap]
+        if len(parts) >= 2:
+            parts = brain.renumber_series_parts(
+                parts, series_id=f"{job['id']}_mser_{len(job['clips']) + 1}", output_lang=out_lang,
+            )
+            is_series_fallback = True
         created_raw.extend(parts)
     enqueued = []
-    for sc in created_raw[:short_cap]:
+    batch = created_raw if use_linear_series else created_raw[:short_cap]
+    for sc in batch:
         sc.update(
             id=f"clip{len(job['clips']) + 1:02d}",
+            clip_kind="series" if sc.get("series_id") else sc.get("clip_kind", "short"),
             style=o["style"],
             layout=o["layout"],
+            split_ratio=o.get("split_ratio", DEFAULTS["split_ratio"]),
+            split_fallback=o.get("split_fallback", DEFAULTS["split_fallback"]),
             format="9:16",
             has_music=True,
             music_reason=reason,
@@ -962,6 +1029,11 @@ def _spawn_shorts_for_span(job, words, db, lo, span_start: float, span_end: floa
             sc["facecam"] = face
         job["clips"].append(sc)
         enqueued.append(sc)
+    if is_series_fallback and enqueued and job.get("creator") and not job.get("off_topic"):
+        c_cfg = creators.get(job["creator"])
+        if c_cfg and c_cfg.get("autopost") and c_cfg.get("accounts"):
+            from . import posting
+            posting.enqueue_series(job, enqueued, c_cfg["accounts"])
     return enqueued, tok, model
 
 
@@ -1030,7 +1102,49 @@ def _apply_long_and_derived(job, words, db, span, lo, game, notes, face=None, au
                 b["facecam"] = face
             job["clips"].append(b)
             enqueued.append(b)
-            if o.get("derive_shorts", True):
+            if o.get("series_enabled") or o.get("series_only"):
+                part_min = int(o.get("series_part_min", 65))
+                part_max = min(88, int(o.get("series_part_max", 88)))
+                ser_parts, ser_tok = brain.plan_linear_series(
+                    words, b["start"], b["end"],
+                    base_title=b.get("title") or job["title"],
+                    base_hashtags=b.get("hashtags") or [],
+                    part_min=part_min, part_max=part_max,
+                    score=max(82, int(b.get("score", 84))),
+                    game=game, output_lang=out_lang,
+                    series_id=f"{job['id']}_{b['id']}",
+                    uploader=job.get("uploader", ""),
+                )
+                tokens += ser_tok
+                created_ser = []
+                for sc in ser_parts:
+                    if brain._overlaps(sc["start"], sc["end"], [x for x in job["clips"] if x.get("clip_kind") != "long"]):
+                        continue
+                    sc.update(
+                        id=f"clip{len(job['clips']) + 1:02d}",
+                        clip_kind="series",
+                        style=o["style"],
+                        layout=o["layout"],
+                        split_ratio=o.get("split_ratio", DEFAULTS["split_ratio"]),
+                        split_fallback=o.get("split_fallback", DEFAULTS["split_fallback"]),
+                        format="9:16",
+                        parent_clip=b["id"],
+                        captions=o.get("captions", True),
+                        output_lang=out_lang,
+                        status="queued",
+                        version=0,
+                    )
+                    if face:
+                        sc["facecam"] = face
+                    job["clips"].append(sc)
+                    enqueued.append(sc)
+                    created_ser.append(sc)
+                if created_ser and job.get("creator") and not job.get("off_topic"):
+                    c_cfg = creators.get(job["creator"])
+                    if c_cfg and c_cfg.get("autopost") and c_cfg.get("accounts"):
+                        from . import posting
+                        posting.enqueue_series(job, created_ser, c_cfg["accounts"])
+            elif o.get("derive_shorts", True):
                 short_cap = min(3, int(o.get("max_clips", 6)))
                 inside = [
                     c for c in job["clips"]
@@ -1041,38 +1155,62 @@ def _apply_long_and_derived(job, words, db, span, lo, game, notes, face=None, au
                 for c in inside[:short_cap]:
                     c["parent_clip"] = b["id"]
                 if not inside:
-                    bw = [
-                        dict(w, s=round(w["s"] - b["start"], 2), e=round(w["e"] - b["start"], 2))
-                        for w in words if b["start"] <= w["s"] <= b["end"]
-                    ]
-                    if len(bw) >= 8:
-                        s0 = max(0, int(b["start"] - shift_lo))
-                        s1 = min(len(db), int(b["end"] - shift_lo) + 1)
-                        sub_clips, ai_sub = brain.find_clips(
-                            bw, db[s0:s1], b["end"] - b["start"], job["title"], job["uploader"],
-                            min(2, short_cap), int(o.get("min_len", 15)), int(o.get("max_len", 60)),
-                            notes.append, game=game, output_lang=out_lang,
-                        )
-                        tokens += ai_sub.get("tokens", 0)
-                        model = ai_sub.get("model") or model
-                        for sc in sub_clips:
-                            sc.update(
-                                id=f"clip{len(job['clips']) + 1:02d}",
-                                start=round(sc["start"] + b["start"], 2),
-                                end=round(sc["end"] + b["start"], 2),
-                                style=o["style"],
-                                layout=o["layout"],
-                                format="9:16",
-                                parent_clip=b["id"],
-                                captions=o.get("captions", True),
-                                output_lang=out_lang,
-                                status="queued",
-                                version=0,
+                    s0 = max(0, int(b["start"] - shift_lo))
+                    s1 = min(len(db), int(b["end"] - shift_lo) + 1)
+                    sub_clips, ai_sub = brain.extract_shorts_from_long(
+                        words, db[s0:s1], b["start"], b["end"],
+                        title=b.get("title") or job["title"], uploader=job["uploader"],
+                        max_shorts=min(3, short_cap), min_len=max(24, int(o.get("min_len", 15))),
+                        max_len=min(58, int(o.get("max_len", 60))),
+                        existing=job["clips"], game=game, output_lang=out_lang,
+                        parent_id=b["id"], log=notes.append,
+                    )
+                    if not sub_clips:
+                        bw = [
+                            dict(w, s=round(w["s"] - b["start"], 2), e=round(w["e"] - b["start"], 2))
+                            for w in words if b["start"] <= w["s"] <= b["end"]
+                        ]
+                        if len(bw) >= 8:
+                            sub_raw, ai_sub = brain.find_clips(
+                                bw, db[s0:s1], b["end"] - b["start"], job["title"], job["uploader"],
+                                min(2, short_cap), int(o.get("min_len", 15)), int(o.get("max_len", 60)),
+                                notes.append, game=game, output_lang=out_lang,
                             )
-                            if face:
-                                sc["facecam"] = face
-                            job["clips"].append(sc)
-                            enqueued.append(sc)
+                            for sc in sub_raw:
+                                sc["start"] = round(sc["start"] + b["start"], 2)
+                                sc["end"] = round(sc["end"] + b["start"], 2)
+                            sub_clips = sub_raw
+                    tokens += ai_sub.get("tokens", 0)
+                    model = ai_sub.get("model") or model
+                    series_groups: dict[str, list[dict]] = {}
+                    for sc in sub_clips:
+                        if brain._overlaps(sc["start"], sc["end"], [x for x in job["clips"] if x.get("clip_kind") != "long"]):
+                            continue
+                        sc.update(
+                            id=f"clip{len(job['clips']) + 1:02d}",
+                            style=o["style"],
+                            layout=o["layout"],
+                            split_ratio=o.get("split_ratio", DEFAULTS["split_ratio"]),
+                            split_fallback=o.get("split_fallback", DEFAULTS["split_fallback"]),
+                            format="9:16",
+                            parent_clip=b["id"],
+                            captions=o.get("captions", True),
+                            output_lang=out_lang,
+                            status="queued",
+                            version=0,
+                        )
+                        if face:
+                            sc["facecam"] = face
+                        job["clips"].append(sc)
+                        enqueued.append(sc)
+                        if sc.get("clip_kind") == "series" and sc.get("series_id"):
+                            series_groups.setdefault(sc["series_id"], []).append(sc)
+                    if series_groups and job.get("creator"):
+                        c_cfg = creators.get(job["creator"])
+                        if c_cfg and c_cfg.get("autopost") and c_cfg.get("accounts"):
+                            from . import posting
+                            for grp in series_groups.values():
+                                posting.enqueue_series(job, grp, c_cfg["accounts"])
     if long_mode in ("compile", "both"):
         short_cands = []
         for c in job["clips"]:

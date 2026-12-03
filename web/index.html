@@ -396,6 +396,14 @@ img.av{object-fit:cover}
 .lay-prev .ph i{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);height:16px;background:linear-gradient(135deg,#FF2E93,#36E2D0)}
 .lay-prev.zoom .ph i{left:-6px;right:-6px;height:24px}
 .lay-prev.crop .ph i{left:0;right:0;top:0;height:100%;transform:none}
+.lay-prev.split_top .ph::before{filter:none;opacity:1;inset:0 0 55% 0;background:linear-gradient(135deg,#FF2E93,#6E39F6)}
+.lay-prev.split_top .ph i{top:45%;bottom:0;height:55%;transform:none;background:linear-gradient(135deg,#1EA896,#36E2D0);border-top:2px solid #FFE600}
+.lay-prev.split_bottom .ph::before{filter:none;opacity:1;inset:0 0 45% 0;background:linear-gradient(135deg,#1EA896,#36E2D0)}
+.lay-prev.split_bottom .ph i{top:55%;bottom:0;height:45%;transform:none;background:linear-gradient(135deg,#FF2E93,#6E39F6);border-top:2px solid #FFE600}
+.lay-prev.gameplay .ph::before{filter:none;opacity:1;background:linear-gradient(135deg,#1EA896,#36E2D0)}
+.lay-prev.gameplay .ph i{top:3px;right:3px;left:auto;width:11px;height:11px;border-radius:2px;transform:none;background:#FF2E93}
+.lay-prev.horizontal .ph{width:46px;height:26px}
+.lay-prev.horizontal .ph i{left:0;right:0;top:0;height:100%;transform:none}
 .seg{display:flex;gap:4px;background:var(--surface);border-radius:10px;padding:4px}
 .composer.compact .seg{background:var(--muted)}
 .seg button{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 6px;border:0;border-radius:7px;background:transparent;color:var(--dim);font-size:13px;font-weight:600;cursor:pointer;transition:background-color .15s ease,color .15s ease}
@@ -528,6 +536,46 @@ img.av{object-fit:cover}
 .stor-bar{height:10px;border-radius:999px;background:var(--muted);overflow:hidden;margin:14px 0 6px}
 .stor-bar i{display:block;height:100%;background:var(--brand);border-radius:999px}
 .stor-bar.low i{background:var(--bad)}
+#gdbanner:empty{display:none}
+.gd-live{margin:10px 24px 0;padding:10px 14px;border-radius:10px;border:1px solid rgba(54,226,208,.42);background:rgba(54,226,208,.09);display:flex;flex-direction:column;gap:7px}
+.gd-live.inline{margin:14px 0 0}
+.gd-live-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px}
+.gd-live-l{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.gd-live-l b{color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gd-live-r{display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
+.gd-dot{width:8px;height:8px;border-radius:50%;background:var(--ai);flex:none;animation:pulse 1.3s ease-in-out infinite}
+.gd-bar{height:6px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden}
+html[data-theme="light"] .gd-bar{background:rgba(20,14,42,.10)}
+.gd-bar>i{display:block;height:100%;background:var(--ai);border-radius:999px;transition:width .35s ease}
+.gd-bar.indet>i{width:34%!important;animation:gdslide 1.2s ease-in-out infinite}
+@keyframes gdslide{0%{transform:translateX(-110%)}100%{transform:translateX(320%)}}
+@media (max-width:640px){.gd-live{margin:8px 14px 0}}
+/* Daily Views Analytics Charts (Home + per-platform) */
+.vc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.vc-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vc-seg{display:inline-flex;gap:2px;padding:3px;border-radius:10px;background:var(--muted);border:1px solid var(--line)}
+.vc-seg button{height:28px;padding:0 10px;border:0;border-radius:7px;background:transparent;color:var(--dim);font:600 12px/1 inherit;cursor:pointer;transition:background-color .15s,color .15s}
+.vc-seg button:hover{color:var(--text);background:rgba(255,255,255,.06)}
+.vc-seg button.on{background:var(--brand);color:#fff}
+.vc-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.vc-filters select,.vc-filters input[type=date]{width:auto;height:32px;padding:0 9px;font-size:12.5px;background:var(--surface);border:1px solid var(--line);border-radius:8px;color:var(--text)}
+.vc-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.vc-kpi{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--muted)}
+.vc-kpi b{display:block;font-size:18px;font-weight:700;color:var(--brand-ink);font-variant-numeric:tabular-nums;line-height:1.2}
+.vc-kpi span{display:block;font-size:11.5px;color:var(--dim);margin-top:2px}
+.vc-chart-wrap{position:relative}
+.vc-svg{width:100%;height:auto;display:block}
+.vc-svg .gl{stroke:var(--line);stroke-dasharray:3 3;stroke-width:1}
+.vc-svg text{fill:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}
+.vc-svg .none{fill:var(--dim);font-size:13px}
+.vc-col{cursor:pointer}
+.vc-col .hit{fill:transparent}
+.vc-col:hover .hit{fill:rgba(255,255,255,.05)}
+html[data-theme="light"] .vc-col:hover .hit{fill:rgba(20,14,42,.05)}
+.vc-hover-bar{min-height:22px;margin-top:8px;padding:7px 11px;border-radius:8px;background:var(--muted);border:1px solid var(--line);font-size:12px;color:var(--dim);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.vc-hover-bar b{color:var(--text)}
+.vc-top{margin-top:10px;padding:8px 12px;border-radius:9px;border:1px solid var(--line);background:var(--muted);font-size:12.5px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+@media (max-width:760px){.vc-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .stor-nums{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--dim)}
 .stor-change{margin-top:16px;padding:14px 16px;border-radius:10px;background:var(--muted);display:grid;gap:12px}
 .stor-change .with{display:flex;gap:8px}.stor-change .with input{flex:1;min-width:0}
@@ -1300,9 +1348,157 @@ html[data-theme="light"] .mob-dock button.on{color:#FFFFFF}
 .scroll table{min-width:720px}
 .scroll table td:first-child,.scroll table th:first-child{min-width:190px;max-width:280px;overflow-wrap:break-word;word-break:normal}
 .scroll table td.num,.scroll table th.num{white-space:nowrap;overflow-wrap:normal}
+/* Liquid Glass Voice & Operational Chat Assistant */
+.vchat-fab{position:fixed;right:20px;bottom:22px;z-index:55;display:inline-flex;align-items:center;gap:8px;height:46px;padding:0 16px;border-radius:999px;border:1px solid rgba(255,46,147,.42);background:linear-gradient(135deg,rgba(24,24,36,.84),rgba(52,22,64,.82));color:#fff;font-weight:700;font-size:.86rem;cursor:pointer;backdrop-filter:blur(22px) saturate(165%);-webkit-backdrop-filter:blur(22px) saturate(165%);transition:background .15s,border-color .15s,transform .15s}
+.vchat-fab:hover{background:linear-gradient(135deg,rgba(255,46,147,.26),rgba(110,57,246,.32));border-color:rgba(255,46,147,.72);transform:translateY(-1px)}
+.vchat-fab svg{width:18px;height:18px;color:var(--brand)}
+.vchat-panel{position:fixed;right:20px;bottom:78px;z-index:60;width:min(410px,calc(100vw - 24px));max-height:min(74vh,590px);display:flex;flex-direction:column;border-radius:18px;border:1px solid var(--line);background:rgba(16,17,24,.92);color:var(--text);backdrop-filter:blur(24px) saturate(170%);-webkit-backdrop-filter:blur(24px) saturate(170%);overflow:hidden}
+.vchat-panel[hidden]{display:none!important}
+html[data-theme="light"] .vchat-fab{background:rgba(255,255,255,.88);color:#141522;border-color:rgba(219,39,119,.4)}
+html[data-theme="light"] .vchat-fab:hover{background:#fff;border-color:var(--brand)}
+html[data-theme="light"] .vchat-panel{background:rgba(255,255,255,.95);color:#141522;border-color:rgba(20,21,34,.14)}
+.vchat-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.vchat-title{display:flex;align-items:center;gap:8px;min-width:0}
+.vchat-title b{font-size:.9rem}
+.vchat-title small{display:block;font-size:.73rem;color:var(--dim)}
+.vchat-chips{display:flex;gap:6px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line)}
+.vchat-chips button{border:1px solid var(--line);background:var(--muted);color:var(--text);border-radius:999px;padding:4px 9px;font-size:.73rem;font-weight:600;cursor:pointer}
+.vchat-chips button:hover{border-color:var(--brand);color:var(--brand)}
+.vchat-log{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:190px}
+.vchat-msg{max-width:92%;padding:9px 12px;border-radius:12px;font-size:.84rem;line-height:1.45;border:1px solid var(--line);background:var(--muted)}
+.vchat-msg.user{align-self:flex-end;background:rgba(255,46,147,.12);border-color:rgba(255,46,147,.32)}
+.vchat-msg.bot{align-self:flex-start}
+.vchat-meta{margin-top:4px;font-size:.69rem;color:var(--dim);display:flex;gap:8px;flex-wrap:wrap}
+.vchat-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}
+.vchat-card{padding:6px 8px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:.74rem}
+.vchat-card span{display:block;color:var(--dim);font-size:.68rem}
+.vchat-card b{display:block;color:var(--text);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vchat-foot{display:flex;gap:6px;align-items:center;padding:10px 12px;border-top:1px solid var(--line);background:rgba(0,0,0,.14)}
+html[data-theme="light"] .vchat-foot{background:rgba(20,21,34,.03)}
+.vchat-foot input{flex:1;min-width:0;height:36px;padding:0 11px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:.84rem}
+.vchat-mic.rec{background:var(--bad)!important;color:#fff!important;border-color:var(--bad)!important}
+.vchat-viz-bar{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--line);background:rgba(54,226,208,.06)}
+.vchat-viz-bar[hidden]{display:none!important}
+.vchat-viz{flex:1;height:24px;min-width:0;display:block}
+.vchat-state-pill{font-size:.69rem;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--dim);white-space:nowrap}
+.vchat-state-pill.live{border-color:rgba(54,226,208,.45);color:var(--ai)}
+.vchat-state-pill.speaking{border-color:rgba(255,46,147,.5);color:var(--brand)}
+.vchat-confirm{padding:11px 12px;border-radius:12px;border:1px solid rgba(255,46,147,.45);background:rgba(255,46,147,.09);display:flex;flex-direction:column;gap:8px;max-width:96%}
+.vchat-confirm.done{border-color:rgba(54,226,208,.45);background:rgba(54,226,208,.08)}
+.vchat-confirm.cancelled{border-color:var(--line);background:var(--muted);opacity:.78}
+.vchat-confirm-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.72rem;font-weight:700;color:var(--brand-ink)}
+.vchat-confirm-bar{height:3px;border-radius:999px;background:var(--line);overflow:hidden}
+.vchat-confirm-bar>i{display:block;height:100%;background:var(--brand);transition:width .25s linear}
+.vchat-confirm-acts{display:flex;gap:8px;flex-wrap:wrap}
+.rw-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.rw-card{padding:14px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;gap:6px}
+.rw-card.high{border-color:rgba(255,77,106,.45)}
+.rw-card.warn{border-color:rgba(255,184,77,.45)}
+.rw-card.ok{border-color:rgba(54,226,208,.4)}
+.rw-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rw-top b{font-size:13px;color:var(--brand-ink)}
+.rw-big{font-size:22px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--text);line-height:1.1}
+.rw-meta{font-size:12px;color:var(--dim);line-height:1.4}
+.cal-split{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:16px;align-items:start}
+.cal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.cal-nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.cal-nav h2{margin:0 6px;font-size:16px;text-transform:capitalize}
+.cal-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cal-filters select{width:auto;min-width:130px;height:32px;font-size:12.5px;padding:0 8px;background:var(--surface)}
+.cal-dow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:6px;font-size:11px;font-weight:700;color:var(--faint);text-align:center;text-transform:uppercase}
+.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.cal-cell{min-height:82px;padding:6px;border-radius:10px;border:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;gap:4px;text-align:left;cursor:pointer;color:var(--text);font:inherit;transition:border-color .15s,background .15s}
+.cal-cell:hover{border-color:var(--brand);background:var(--muted)}
+.cal-cell.empty{background:transparent;border-color:transparent;cursor:default;pointer-events:none}
+.cal-cell.today{border-color:var(--ai);background:rgba(54,226,208,.07)}
+.cal-cell.sel{border-color:var(--brand);background:var(--brand-soft)}
+.cal-cell.past{opacity:.78}
+.cal-dnum{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+.cal-dnum .cal-tot{font-size:10.5px;font-weight:600;color:var(--dim)}
+.cal-tags{display:flex;flex-wrap:wrap;gap:3px}
+.cal-tag{font-size:10px;font-weight:700;padding:1px 4px;border-radius:4px;line-height:1.25;font-variant-numeric:tabular-nums}
+.cal-tag.sh{background:rgba(255,46,147,.16);color:var(--brand-ink)}
+.cal-tag.lg{background:rgba(123,77,255,.18);color:var(--text)}
+.cal-tag.ig{background:rgba(255,138,76,.18);color:var(--text)}
+.cal-tag.tt{background:rgba(54,226,208,.16);color:var(--text)}
+.cal-tag.end{background:var(--bad-soft);color:var(--bad)}
+.cal-day-list{display:flex;flex-direction:column;gap:8px;max-height:520px;overflow-y:auto;padding-right:2px}
+.cal-item{padding:10px 11px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:6px}
+.cal-item-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px}
+.cal-item-title{font-size:13px;font-weight:600;color:var(--brand-ink);line-height:1.35}
+.cal-item-acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.sim-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.sim-warn{padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--muted);font-size:12.5px;margin-top:8px}
+.sim-warn.warn{border-color:rgba(255,184,77,.45);background:rgba(255,184,77,.09)}
+.sim-warn.bad{border-color:rgba(255,77,106,.45);background:var(--bad-soft);color:var(--bad)}
+.sim-warn.ok{border-color:rgba(54,226,208,.45);background:rgba(54,226,208,.08)}
+.ov-rw{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}
+.ov-rw-i{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:3px;cursor:pointer;text-align:left;color:var(--text);font:inherit}
+.ov-rw-i:hover{border-color:var(--brand)}
+/* Daily Reports tab */
+.rep-shell{display:grid;grid-template-columns:240px minmax(0,1fr);gap:14px;align-items:start}
+.rep-hist{display:flex;flex-direction:column;gap:6px;max-height:760px;overflow-y:auto;padding-right:2px}
+.rep-daybtn{width:100%;text-align:left;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--muted);color:var(--text);cursor:pointer;font:inherit;display:flex;flex-direction:column;gap:3px}
+.rep-daybtn:hover{border-color:var(--brand)}
+.rep-daybtn.on{border-color:var(--brand);background:var(--brand-soft)}
+.rep-daybtn .rd-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px;font-weight:600}
+.rep-daybtn .rd-sub{font-size:11.5px;color:var(--sub);display:flex;gap:8px;flex-wrap:wrap}
+.rep-main{display:flex;flex-direction:column;gap:14px;min-width:0}
+.rep-exec{padding:14px 16px;border-radius:12px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:8px}
+.rep-exec h3{margin:0;font-size:15px;color:var(--brand-ink)}
+.rep-bullets{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:13.5px;line-height:1.45;color:var(--text)}
+.rep-adh{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.rep-adh-i{padding:10px 11px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:4px}
+.rep-adh-i.ok{border-color:rgba(54,226,208,.45)}
+.rep-adh-i.warn{border-color:rgba(255,184,77,.5)}
+.rep-adh-i.bad{border-color:rgba(255,77,106,.55);background:var(--bad-soft)}
+.rep-adh-i b{font-size:12px}
+.rep-adh-i span{font-size:11.5px;color:var(--sub);line-height:1.35}
+.rep-platgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.rep-plat{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:3px}
+.rep-plat b{font-size:13px}
+.rep-plat .rp-num{font-size:18px;font-weight:700;color:var(--brand-ink)}
+.rep-plat small{font-size:11.5px;color:var(--sub)}
+.rep-script{padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:8px}
+.rep-script details summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--brand-ink)}
+.rep-ep-list{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
+.rep-ep-list li{padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:12.5px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.rep-chans{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+@media (max-width:980px){.rep-shell{grid-template-columns:1fr}.rep-hist{flex-direction:row;overflow-x:auto;max-height:none;padding-bottom:4px}.rep-daybtn{min-width:165px}.rep-adh{grid-template-columns:repeat(2,minmax(0,1fr))}.rep-platgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Setup Wizard (Desktop First-Run) */
+#setupdlg{width:min(760px,95vw);max-height:90vh;padding:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--text)}
+.swiz-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 22px;border-bottom:1px solid var(--line)}
+.swiz-hd h2{margin:0;font-size:18px;letter-spacing:-.01em}
+.swiz-hd p{margin:3px 0 0;font-size:12.5px;color:var(--sub)}
+.swiz-steps{display:flex;gap:6px;flex-wrap:wrap;padding:12px 22px;border-bottom:1px solid var(--line);background:var(--muted)}
+.swiz-step{font:inherit;font-size:12px;font-weight:600;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--sub);cursor:pointer}
+.swiz-step:hover{border-color:var(--brand);color:var(--text)}
+.swiz-step.on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-ink)}
+.swiz-step.done{border-color:var(--ok);color:var(--ok)}
+.swiz-body{padding:20px 22px;overflow-y:auto;max-height:60vh;display:flex;flex-direction:column;gap:14px}
+.swiz-ft{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 22px;border-top:1px solid var(--line);background:var(--muted)}
+.swiz-chk{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.swiz-box{padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:4px}
+.swiz-box b{font-size:13.5px}
+.swiz-box span{font-size:12px;color:var(--sub)}
+.swiz-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.swiz-card{text-align:left;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--muted);color:var(--text);cursor:pointer;font:inherit;display:flex;flex-direction:column;gap:4px}
+.swiz-card:hover{border-color:var(--brand)}
+.swiz-card.on{border-color:var(--brand);background:var(--brand-soft)}
+.swiz-card small{font-size:12px;color:var(--sub)}
+.swiz-ol{margin:4px 0 0 18px;padding:0;display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--sub);line-height:1.45}
+.swiz-bar{height:8px;border-radius:999px;background:var(--line);overflow:hidden;margin-top:6px}
+.swiz-bar i{display:block;height:100%;background:var(--brand);transition:width .25s ease}
+@media (max-width:680px){.swiz-chk,.swiz-grid{grid-template-columns:1fr}}
+@media (max-width:980px){.rw-grid,.ov-rw,.sim-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cal-split{grid-template-columns:1fr}}
+@media (max-width:600px){.cal-cell{min-height:60px;padding:4px}.cal-tag{font-size:9px;padding:1px 3px}.rw-grid,.ov-rw,.sim-grid{grid-template-columns:1fr}}
+@media (max-width:760px){
+  .vchat-fab{right:12px;bottom:76px;height:42px;padding:0 12px;font-size:.8rem}
+  .vchat-panel{right:10px;left:10px;width:auto;bottom:124px;max-height:66vh}
+}
 /* Accessibility: Reduced Transparency */
 @media (prefers-reduced-transparency:reduce){
-  .side,.topbar,.composer,dialog,.pop,.pick-menu,.savebar,#selbar,.toast,.ntoast,.vb,.tr-card,.mob-dock{
+  .side,.topbar,.composer,dialog,.pop,.pick-menu,.savebar,#selbar,.toast,.ntoast,.vb,.tr-card,.mob-dock,.vchat-fab,.vchat-panel{
     backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
   }
 }
@@ -1321,15 +1517,51 @@ html[data-theme="light"] .mob-dock button.on{color:#FFFFFF}
     <header class="topbar"><button class="icon-btn menu" data-act="menu" id="menuBtn" aria-label="Open menu"></button>
       <span id="tpic"></span><div class="titles"><h1 id="title"></h1><p id="subtitle"></p></div><nav class="utabs" id="utabs" role="tablist" aria-label="Creator sections"></nav><div class="row" id="actions"></div></header>
     <div id="vbanner"></div>
+    <div id="gdbanner" role="status" aria-live="polite"></div>
     <div id="heroSlot"></div>
     <div class="content" id="view"></div>
   </main>
 </div>
 <dialog id="clipdlg"></dialog>
 <dialog id="formdlg"></dialog>
+<dialog id="setupdlg"></dialog>
 <input type="file" id="file" accept="video/*" multiple hidden>
 <input type="file" id="covfile" accept="image/png,image/jpeg,image/webp" hidden>
 <nav class="mob-dock" id="mobdock" aria-label="Navegação rápida mobile"></nav>
+<button class="vchat-fab" id="vchat-fab" type="button" hidden data-act="vchat" title="Assistente de Voz e Operações" aria-label="Abrir Assistente de Voz">
+  <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M128,176a48.05,48.05,0,0,0,48-48V64a48,48,0,0,0-96,0v64A48.05,48.05,0,0,0,128,176ZM96,64a32,32,0,0,1,64,0v64a32,32,0,0,1-64,0Zm40,143.6V240a8,8,0,0,1-16,0V207.6A80.11,80.11,0,0,1,48,128a8,8,0,0,1,16,0,64,64,0,0,0,128,0,8,8,0,0,1,16,0A80.11,80.11,0,0,1,136,207.6Z"/></svg>
+  <span>Assistente</span>
+</button>
+<aside class="vchat-panel" id="vchat-panel" hidden aria-label="Assistente de Voz e Chat Operacional">
+  <div class="vchat-head">
+    <div class="vchat-title">
+      <span style="width:10px;height:10px;border-radius:50%;background:var(--ok);flex:none" id="vchat-dot"></span>
+      <div><b>VICE CUT · Assistente</b><small id="vchat-sub">Pergunte por voz ou texto</small></div>
+    </div>
+    <div class="row" style="gap:6px">
+      <span class="vchat-state-pill" id="vchat-state">Pronto</span>
+      <button class="btn sm icon" id="vchat-tts-btn" type="button" data-act="vchattts" title="Ativar ou silenciar leitura em voz"></button>
+      <button class="btn sm icon" type="button" data-act="vchatclose" title="Fechar">&times;</button>
+    </div>
+  </div>
+  <div class="vchat-viz-bar" id="vchat-viz-bar" hidden>
+    <canvas class="vchat-viz" id="vchat-viz" width="220" height="24" aria-hidden="true"></canvas>
+    <button class="btn sm" id="vchat-int-btn" type="button" data-act="vchatinterrupt" title="Interromper fala atual" hidden>Interromper</button>
+    <button class="btn sm" id="vchat-stop-btn" type="button" data-act="vchatstop" title="Encerrar chamada de voz">Encerrar</button>
+  </div>
+  <div class="vchat-chips">
+    <button type="button" data-act="vchatchip" data-q="Quantos clipes hoje e o que está gerando agora?">Clipes hoje</button>
+    <button type="button" data-act="vchatchip" data-q="Como está a fila e quantos posts faltam hoje?">Fila agora</button>
+    <button type="button" data-act="vchatchip" data-q="Tem algum aviso, copyright ou bloqueio no YouTube?">Avisos YouTube</button>
+    <button type="button" data-act="vchatchip" data-q="Como está a saúde do servidor e das lives?">Servidor e lives</button>
+  </div>
+  <div class="vchat-log" id="vchat-log" role="log" aria-live="polite"></div>
+  <form class="vchat-foot" id="vchat-form">
+    <button class="btn sm icon vchat-mic" id="vchat-mic-btn" type="button" data-act="vchatmic" title="Falar pelo microfone"></button>
+    <input id="vchat-in" type="text" placeholder="Pergunte algo ou dê um comando…" autocomplete="off">
+    <button class="btn sm primary" type="submit">Enviar</button>
+  </form>
+</aside>
 <div id="toasts" role="status" aria-live="polite"></div>
 <div class="pop" id="bellpop" role="dialog" aria-label="Notifications" hidden></div>
 <div class="pop menu" id="acctpop" role="menu" hidden></div>
@@ -1353,6 +1585,7 @@ const I = {
  "film": "<path d=\"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,88h80v80H40Zm96-16V56h32V72Zm-16,0H88V56h32Zm0,112v16H88V184Zm16,0h32v16H136Zm0-16V88h80v80Zm80-96H184V56h32ZM72,56V72H40V56ZM40,184H72v16H40Zm176,16H184V184h32v16Z\"/>",
  "cog": "<path d=\"M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm109.94-52.79a8,8,0,0,0-3.89-5.4l-29.83-17-.12-33.62a8,8,0,0,0-2.83-6.08,111.91,111.91,0,0,0-36.72-20.67,8,8,0,0,0-6.46.59L128,41.85,97.88,25a8,8,0,0,0-6.47-.6A112.1,112.1,0,0,0,54.73,45.15a8,8,0,0,0-2.83,6.07l-.15,33.65-29.83,17a8,8,0,0,0-3.89,5.4,106.47,106.47,0,0,0,0,41.56,8,8,0,0,0,3.89,5.4l29.83,17,.12,33.62a8,8,0,0,0,2.83,6.08,111.91,111.91,0,0,0,36.72,20.67,8,8,0,0,0,6.46-.59L128,214.15,158.12,231a7.91,7.91,0,0,0,3.9,1,8.09,8.09,0,0,0,2.57-.42,112.1,112.1,0,0,0,36.68-20.73,8,8,0,0,0,2.83-6.07l.15-33.65,29.83-17a8,8,0,0,0,3.89-5.4A106.47,106.47,0,0,0,237.94,107.21Zm-15,34.91-28.57,16.25a8,8,0,0,0-3,3c-.58,1-1.19,2.06-1.81,3.06a7.94,7.94,0,0,0-1.22,4.21l-.15,32.25a95.89,95.89,0,0,1-25.37,14.3L134,199.13a8,8,0,0,0-3.91-1h-.19c-1.21,0-2.43,0-3.64,0a8.08,8.08,0,0,0-4.1,1l-28.84,16.1A96,96,0,0,1,67.88,201l-.11-32.2a8,8,0,0,0-1.22-4.22c-.62-1-1.23-2-1.8-3.06a8.09,8.09,0,0,0-3-3.06l-28.6-16.29a90.49,90.49,0,0,1,0-28.26L61.67,97.63a8,8,0,0,0,3-3c.58-1,1.19-2.06,1.81-3.06a7.94,7.94,0,0,0,1.22-4.21l.15-32.25a95.89,95.89,0,0,1,25.37-14.3L122,56.87a8,8,0,0,0,4.1,1c1.21,0,2.43,0,3.64,0a8.08,8.08,0,0,0,4.1-1l28.84-16.1A96,96,0,0,1,188.12,55l.11,32.2a8,8,0,0,0,1.22,4.22c.62,1,1.23,2,1.8,3.06a8.09,8.09,0,0,0,3,3.06l28.6,16.29A90.49,90.49,0,0,1,222.9,142.12Z\"/>",
  "plus": "<path d=\"M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z\"/>",
+ "refresh": "<path d=\"M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z\"/>",
  "rec": "<path d=\"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm0-160a72,72,0,1,0,72,72A72.08,72.08,0,0,0,128,56Zm0,128a56,56,0,1,1,56-56A56.06,56.06,0,0,1,128,184Z\"/>",
  "stop": "<path d=\"M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z\"/>",
  "folder": "<path d=\"M245,110.64A16,16,0,0,0,232,104H216V88a16,16,0,0,0-16-16H130.67L102.94,51.2a16.14,16.14,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V208h0a8,8,0,0,0,8,8H211.1a8,8,0,0,0,7.59-5.47l28.49-85.47A16.05,16.05,0,0,0,245,110.64ZM93.34,64,123.2,86.4A8,8,0,0,0,128,88h72v16H69.77a16,16,0,0,0-15.18,10.94L40,158.7V64Zm112,136H43.1l26.67-80H232Z\"/>",
@@ -1400,7 +1633,10 @@ const I = {
  "sun": "<path d=\"M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z\"/>",
  "moon": "<path d=\"M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z\"/>",
  "qr": "<path d=\"M104,40H56A16,16,0,0,0,40,56v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V56A16,16,0,0,0,104,40Zm0,64H56V56h48Zm0,32H56a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V152A16,16,0,0,0,104,136Zm0,64H56V152h48ZM200,40H152a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,64H152V56h48Zm-56,72a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v24A8,8,0,0,1,144,176Zm64-16v40a16,16,0,0,1-16,16H176a8,8,0,0,1,0-16h16V160a8,8,0,0,1,16,0Zm-32,16a8,8,0,0,1-8,8H144a8,8,0,0,1,0-16h24A8,8,0,0,1,176,176Z\"/>",
- "image": "<path d=\"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V158.75l-26.07-26.06a16,16,0,0,0-22.63,0l-20,20-44-44a16,16,0,0,0-22.62,0L40,149.37V56ZM40,200V172l52-52,52,52,20-20,28.69,28.69L216,181.37V200Zm104-96a12,12,0,1,1,12,12A12,12,0,0,1,144,104Z\"/>"
+ "image": "<path d=\"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V158.75l-26.07-26.06a16,16,0,0,0-22.63,0l-20,20-44-44a16,16,0,0,0-22.62,0L40,149.37V56ZM40,200V172l52-52,52,52,20-20,28.69,28.69L216,181.37V200Zm104-96a12,12,0,1,1,12,12A12,12,0,0,1,144,104Z\"/>",
+ "mic": "<path d=\"M128,176a48.05,48.05,0,0,0,48-48V64a48,48,0,0,0-96,0v64A48.05,48.05,0,0,0,128,176ZM96,64a32,32,0,0,1,64,0v64a32,32,0,0,1-64,0Zm40,143.6V240a8,8,0,0,1-16,0V207.6A80.11,80.11,0,0,1,48,128a8,8,0,0,1,16,0,64,64,0,0,0,128,0,8,8,0,0,1,16,0A80.11,80.11,0,0,1,136,207.6Z\"/>",
+ "calendar": "<path d=\"M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Z\"/>",
+ "volume": "<path d=\"M155.51,24.81a8,8,0,0,0-8.42.88L77.25,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V32A8,8,0,0,0,155.51,24.81ZM32,96H72v64H32ZM144,207.64,88,164.09V91.91l56-43.55Zm54-106.08a40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.58,24,24,0,0,0,0-31.72,8,8,0,0,1,12-10.58ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z\"/>"
 };
 const ic = n => `<svg viewBox="0 0 256 256" aria-hidden="true">${I[n]}</svg>`;
 const navIc = (n, v) => ic(S.view === v && I[n + "_f"] ? n + "_f" : n);
@@ -1846,6 +2082,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
   const platCnt = pl => S.overview?.queued_by_platform?.[pl] ?? (S.overview?.posts || []).filter(p => p.platform === pl && p.status === "scheduled").length;
   const platTag = pl => { const n = platCnt(pl); return n ? `<span class="count">${n > 99 ? "99+" : n}</span>` : ""; };
   put($("#nav"), nav("overview", navIc("home", "overview"), "Início") +
+    nav("reports", ic("receipt"), "Relatórios") +
     nav("library", navIc("film", "library"), "Todos os vídeos", (() => { const w = S.jobs.filter(j => ["queued", "running"].includes(j.status)).length;
       return w ? `<span class="working" title="${w} em andamento agora"><i></i>${w} ativos</span>` : S.jobs.length ? `<span class="count">${S.jobs.length}</span>` : ""; })()) +
     `<h4><span>Plataformas</span></h4>` +
@@ -1867,17 +2104,19 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
       <button class="icon-btn bell" data-act="bell" title="Notificações" aria-label="Notificações${S.status.unread ? `, ${S.status.unread} novas` : ""}" aria-haspopup="dialog">${ic("bell")}${S.status.unread ? `<span class="dotn">${S.status.unread > 9 ? "9+" : S.status.unread}</span>` : ""}</button></div>` : ""));
   const c = creator();
   const recording = S.creators.filter(x => x.live_job).length;
-  let title = {overview:"Início", library:"Todos os vídeos", settings:"Configurações", usage:"Uso de IA", tiktok:"TikTok", youtube:"YouTube", instagram:"Instagram"}[S.view] || "", sub = "", act = "";
+  let title = {overview:"Início", reports:"Relatórios Diários", library:"Todos os vídeos", settings:"Configurações", usage:"Uso de IA", tiktok:"TikTok", youtube:"YouTube", instagram:"Instagram"}[S.view] || "", sub = "", act = "";
   if (S.view === "usage") sub = "Para que a IA foi utilizada.";
   if (S.view === "overview") sub = `${greeting()}. ${S.creators.length} criador${S.creators.length === 1 ? "" : "es"}${recording ? `, ${recording} gravando agora` : ""}.`;
+  if (S.view === "reports") sub = "Resumo objetivo do dia: vídeos postados, roteiros de séries lineares, lives monitoradas, desempenho e aderência.";
   if (S.view === "tiktok") sub = "Central dedicada do TikTok: legendas prontas para copiar do Inbox, ganchos de referência, capas e regras próprias.";
   if (S.view === "youtube") sub = "Central dedicada do YouTube: Vídeos Longos 16:9 (P1), Shorts, thumbnails em colagem e regras próprias.";
   if (S.view === "instagram") sub = "Central dedicada do Instagram Reels: fila, capas automáticas, legendas SEO e regras próprias.";
+  if (S.view === "calendar") { title = "Calendário de Postagens"; sub = "Cobertura da fila por plataforma, risco de hype, detalhamento diário e simulador de ritmo."; }
   if (S.view === "library") sub = "Todos os vídeos e gravações de todos os criadores.";
   if (S.view === "settings") sub = (S.status.accounts === false ? "Sua chave de IA e aplicativos conectados." : "Seu perfil, segurança e aplicativos conectados.");
   let pic = "", subHtml = null, tabs = "";
-  if (["overview", "tiktok", "youtube", "instagram"].includes(S.view)) {
-    tabs = [["overview", "Visão Geral", "home", 0], ["tiktok", "TikTok", "video", 0], ["youtube", "YouTube", "play", 0], ["instagram", "Instagram", "instagram", 0]].map(([k, l, i]) =>
+  if (["overview", "calendar", "reports", "tiktok", "youtube", "instagram"].includes(S.view)) {
+    tabs = [["overview", "Visão Geral", "home", 0], ["calendar", "Calendário", "calendar", 0], ["reports", "Relatórios", "receipt", 0], ["tiktok", "TikTok", "video", 0], ["youtube", "YouTube", "play", 0], ["instagram", "Instagram", "instagram", 0]].map(([k, l, i]) =>
       `<button class="tabbtn ${S.view === k ? "on" : ""}" data-act="go" data-v="${k}" role="tab" aria-selected="${S.view === k}">${ic(i)}${l}</button>`).join("");
   }
   if (c) {
@@ -1890,8 +2129,10 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
     act = c.live_job ? `<button class="btn danger" data-act="stoplive" data-j="${esc(c.live_job)}">${ic("stop")}Parar gravação</button>`
                      : `<button class="btn primary" data-act="golive"><span class="rdot"></span>${liveOn(c).length ? "Gravar live" : "Iniciar gravação"}</button>`;
   }
-  const utilActs = `<button class="btn sm" type="button" data-act="remote" data-m="auto" title="Controlar pelo celular via QR Code / Túnel">${ic("qr")}<span class="long">Mobile QR</span></button>`
+  const utilActs = (voiceUiOn() ? `<button class="btn sm icon" type="button" data-act="vchat" title="Assistente de Voz e Operações" aria-label="Assistente de Voz">${ic("mic")}</button>` : "")
+    + `<button class="btn sm" type="button" data-act="remote" data-m="auto" title="Controlar pelo celular via QR Code / Túnel">${ic("qr")}<span class="long">Mobile QR</span></button>`
     + `<button class="btn sm icon" type="button" data-act="theme" title="${isLight() ? "Mudar para Modo Escuro" : "Mudar para Modo Claro"}" aria-label="Alternar tema">${ic(isLight() ? "moon" : "sun")}</button>`;
+  syncVoiceUiVisibility();
   if (S.view === "overview" || S.view === "library") {
     const L = S.status.links || {};
     act = (L.repo ? `<a class="btn sm" href="${esc(L.repo)}" target="_blank" rel="noopener">${ic("github")}<span class="long">GitHub</span></a>` : "")
@@ -1919,7 +2160,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
 }
 
 const PLAT_VIEWS = ["tiktok", "youtube", "instagram"];
-const ROUTES = {overview: "", library: "videos", settings: "settings", usage: "usage", tiktok: "tiktok", youtube: "youtube", instagram: "instagram"};
+const ROUTES = {overview: "", calendar: "calendar", reports: "reports", library: "videos", settings: "settings", usage: "usage", tiktok: "tiktok", youtube: "youtube", instagram: "instagram"};
 function pathFor(v, tab) {
   if (v.startsWith("c:")) return `/app/creators/${encodeURIComponent(v.slice(2))}${tab && tab !== "clips" ? "/" + tab : ""}`;
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
@@ -1950,6 +2191,8 @@ function go(v, tab, fromHistory) {
   $("#heroSlot").innerHTML = v === "overview" ? `<section class="hero"><div class="ga-bg" id="appAscii" aria-hidden="true"></div><h2>O que você quer clipar hoje?</h2>
       <p>Cole um link ou solte vídeos aqui. Você recebe Shorts, Reels e cortes legendados prontos.</p><div id="add"></div></section>` : "";
   if (v === "overview") view.innerHTML = `<div id="ov"></div>`;
+  else if (v === "calendar") view.innerHTML = `<div id="calview"></div>`;
+  else if (v === "reports") view.innerHTML = `<div id="repview"></div>`;
   else if (PLAT_VIEWS.includes(v)) view.innerHTML = `<div id="platview"></div>`;
   else if (v === "library") view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
@@ -1961,6 +2204,8 @@ function go(v, tab, fromHistory) {
   if (v.startsWith("c:")) setTab(S.ctab);
   $("#main").scrollTo(0, 0); render();
   if (v === "overview" || PLAT_VIEWS.includes(v)) loadOverview();
+  if (v === "calendar") loadCalendar();
+  if (v === "reports") loadReports();
 }
 function setTab(t) {
   S.ctab = t;
@@ -2002,7 +2247,14 @@ function drawAdd(variant) {
       <div class="ob"><div class="ot cap-head"><span id="o_style_label">Estilo de legenda</span>
         <label><input type="checkbox" id="o_captions" data-caption-toggle ${c?.captions === false ? "" : "checked"}>Gerar legendas</label></div>
         ${choice("o_style", Object.entries(S.status.styles).map(([k, v]) => ({v:k, label:v, prev:capPrev(k)})), c?.style ?? "bounce", c?.captions === false)}</div>
-      <div class="ob"><div class="ot">Layout</div>${choice("o_layout", Object.entries(S.status.layouts).map(([k, v]) => ({v:k, label:LAYOUT_SHORT[k] || v, title:v, prev:`<span class="lay-prev ${esc(k)}"><span class="ph"><i></i></span></span>`})), c?.layout ?? "blur")}</div>
+      <div class="ob wide"><div class="ot">Layout do corte</div>${choice("o_layout", Object.entries(S.status.layouts).map(([k, v]) => ({v:k, label:LAYOUT_SHORT[k] || v, title:v, prev:`<span class="lay-prev ${esc(k)}"><span class="ph"><i></i></span></span>`})), c?.layout ?? "split_top")}</div>
+      <div class="ob"><div class="ot">Proporção webcam / vídeo</div><input type="hidden" id="o_split_ratio" value="${esc(c?.split_ratio ?? 45)}"><div class="seg" role="group" aria-label="Proporção da tela dividida">
+        <button type="button" data-seg="o_split_ratio" data-v="45" aria-pressed="${String(c?.split_ratio ?? 45) === "45"}">45 / 55<small>Padrão</small></button>
+        <button type="button" data-seg="o_split_ratio" data-v="50" aria-pressed="${String(c?.split_ratio ?? 45) === "50"}">50 / 50<small>Igualado</small></button>
+        <button type="button" data-seg="o_split_ratio" data-v="40" aria-pressed="${String(c?.split_ratio ?? 45) === "40"}">40 / 60<small>Mais jogo</small></button></div></div>
+      <div class="ob"><div class="ot">Se não houver webcam</div><input type="hidden" id="o_split_fallback" value="${esc(c?.split_fallback || "crop")}"><div class="seg" role="group" aria-label="Fallback sem webcam">
+        <button type="button" data-seg="o_split_fallback" data-v="crop" aria-pressed="${(c?.split_fallback || "crop") === "crop"}">Tela cheia<small>Sem blur</small></button>
+        <button type="button" data-seg="o_split_fallback" data-v="blur" aria-pressed="${(c?.split_fallback || "crop") === "blur"}">Com blur<small>Quadro inteiro</small></button></div></div>
       <div class="ob"><div class="ot">Qualidade do vídeo</div><input type="hidden" id="o_quality" value="720"><div class="seg" role="group" aria-label="Qualidade do vídeo">
         <button type="button" data-seg="o_quality" data-v="720" aria-pressed="true">720p<small>Rápido</small></button>
         <button type="button" data-seg="o_quality" data-v="1080" aria-pressed="false">1080p<small>Mais nítido, ~2x mais lento</small></button></div></div>
@@ -2012,7 +2264,7 @@ function drawAdd(variant) {
     </div></div></form>`;
   drawAtt();
 }
-const LAYOUT_SHORT = {blur:"Fundo desfocado", zoom:"Com zoom", crop:"Tela cheia", gameplay:"Gameplay + webcam"};
+const LAYOUT_SHORT = {split_top:"Webcam em cima", split_bottom:"Webcam embaixo", gameplay:"PiP no canto", crop:"Tela cheia", zoom:"Com zoom", blur:"Com blur", horizontal:"Horizontal 16:9"};
 const CAP_LOOK = {bounce:{font:"'Archivo Black'", hl:"#FFFF00", up:true}, hype:{font:"Anton", hl:"#FF3C3C", up:true}, clean:{font:"Poppins", hl:"#6BD7FF", up:false, w:800}};
 function capPrev(k) {
   const s = CAP_LOOK[k] || {font:"inherit", hl:"#FF8B33", up:true};
@@ -2068,7 +2320,7 @@ document.addEventListener("keydown", e => {
 const targetCreator = () => creatorId() || $("#o_creator")?.value || "";
 function jobOptions() {
   const n = id => { const v = $(id).value; return v === "" ? null : Number(v); };
-  const o = {max_clips:n("#o_max"), min_len:n("#o_min"), max_len:n("#o_maxlen"), captions:$("#o_captions").checked, output_lang:$("#o_lang")?.value || defLang(), style:$("#o_style").value, layout:$("#o_layout").value, quality:n("#o_quality")};
+  const o = {max_clips:n("#o_max"), min_len:n("#o_min"), max_len:n("#o_maxlen"), captions:$("#o_captions").checked, output_lang:$("#o_lang")?.value || defLang(), style:$("#o_style").value, layout:$("#o_layout").value, split_ratio:Number($("#o_split_ratio")?.value || 45), split_fallback:$("#o_split_fallback")?.value || "crop", quality:n("#o_quality")};
   if (n("#o_from") !== null) o.range_start = n("#o_from") * 60;
   if (n("#o_to") !== null) o.range_end = n("#o_to") * 60;
   return o;
@@ -2539,7 +2791,9 @@ function drawCreatorForm() {
       <div class="fields"><label class="sw span"><input type="checkbox" data-k="captions" data-caption-toggle ${c.captions === false ? "" : "checked"}>Generate captions</label>
         <label class="f">Output language<select data-k="output_lang">${opts(langMap(), c.output_lang || defLang())}</select><small class="sub" style="font-weight:400">Used for hooks, titles, descriptions and captions.</small></label>
         <label class="f">Caption style<select data-k="style" data-caption-style ${c.captions === false ? "disabled" : ""}>${opts(S.status.styles, c.style)}</select></label>
-        <label class="f">Layout<select data-k="layout">${opts(S.status.layouts, c.layout)}</select></label>
+        <label class="f">Layout<select data-k="layout">${opts(S.status.layouts, c.layout || "split_top")}</select></label>
+        <label class="f">Proporção webcam / vídeo<select data-k="split_ratio">${opts({45:"45% webcam / 55% vídeo (Padrão)", 50:"50% webcam / 50% vídeo", 40:"40% webcam / 60% vídeo"}, c.split_ratio ?? 45)}</select></label>
+        <label class="f">Fallback sem webcam<select data-k="split_fallback">${opts({crop:"Tela cheia (sem blur)", blur:"Fundo desfocado (blur)"}, c.split_fallback || "crop")}</select></label>
         <label class="f">Game<input data-k="game" value="${esc(c.game || "")}" placeholder="Read from the title"><small class="sub" style="font-weight:400">Left empty, the game is read from the stream's title. Set it for a streamer whose title says nothing: GTA 6, Fortnite, Elden Ring.</small></label>
         <label class="f">Shortest clip (seconds)<input data-k="min_len" type="number" value="${c.min_len}"></label>
         <label class="f">Longest clip (seconds)<input data-k="max_len" type="number" value="${c.max_len}"></label>
@@ -2547,7 +2801,7 @@ function drawCreatorForm() {
         <label class="f">Minutes of live stream to keep<input data-k="buffer_min" type="number" value="${c.buffer_min}"></label></div></div>
     <div class="card"><h2>Long YouTube Videos & Sequential Parts</h2><p class="help">Cut 10–20 min horizontal (16:9) videos for YouTube, derive Shorts from them, and optionally chop each one into sequential Part 1, Part 2… clips.</p>
       <div class="fields">
-        <label class="f">Long videos (16:9, YouTube)<select data-k="long_mode">${opts({off:"Off — Shorts only", block:"Continuous 10–20 min blocks", compile:"Best-moments 10–20 min compilation", both:"Both blocks and compilation"}, c.long_mode || "off")}</select></label>
+        <label class="f">Long videos (16:9, YouTube)<select data-k="long_mode">${opts({off:"Off — Shorts only", block:"Continuous blocks / Full missions (5–30 min)", compile:"Best-moments 10–20 min compilation", both:"Both blocks and compilation"}, c.long_mode || "off")}</select></label>
         <label class="f">Thumbnail style<select data-k="thumb_mode">${opts({local:"Fast local (frame + bold text)", ai:"AI-generated (Gemini + fallback)"}, c.thumb_mode || "local")}</select></label>
         <label class="f">Shortest long video (seconds)<input data-k="long_min_len" type="number" min="300" max="1200" value="${c.long_min_len ?? 600}"></label>
         <label class="f">Longest long video (seconds)<input data-k="long_max_len" type="number" min="600" max="1800" value="${c.long_max_len ?? 1200}"></label>
@@ -2593,24 +2847,36 @@ async function loadOverview() {
 }
 function platPostCard(p, plat) {
   const wide = (p.format || "9:16") === "16:9";
+  const isTtPosted = plat === "tiktok" && p.status === "posted";
   const stPill = p.status === "posted"
-    ? (p.inbox_mode ? `<span class="pill warn">No Inbox do celular</span>` : `<span class="pill ok">Postado</span>`)
+    ? (isTtPosted
+      ? (p.published_via === "browser"
+        ? `<span class="pill ok">Publicado no TikTok Studio ✓</span>`
+        : (p.inbox_done ? `<span class="pill ok">Publicado no TikTok ✓</span>` : `<span class="pill warn">Pendente no Inbox</span>`))
+      : (p.inbox_mode ? `<span class="pill warn">No Inbox do celular</span>` : `<span class="pill ok">Postado</span>`))
     : p.status === "failed" ? `<span class="pill bad">Falhou</span>`
     : p.status === "posting" ? `<span class="pill warn">Postando agora</span>`
     : `<span class="pill">${clock(p.due_at)}</span>`;
+  const sentPill = isTtPosted && (p.posted_at || p.due_at)
+    ? `<span class="pill">Enviado ${clock(p.posted_at || p.due_at)}</span>`
+    : "";
   const prio = p.priority === 1 ? `<span class="pill">P1 · 16:9</span>` : p.priority === 2 ? `<span class="pill">P2 · Derivado</span>` : "";
   const thumbHtml = p.cover_url
     ? `<img src="${esc(p.cover_url)}" alt="" loading="lazy" decoding="async">`
     : `<span style="display:grid;place-items:center;height:100%;color:var(--faint)">${ic("film")}</span>`;
   const capId = esc(p.id);
-  return `<div class="plat-row ${wide ? "wide-thumb" : ""}" data-post="${capId}">
+  return `<div class="plat-row ${wide ? "wide-thumb" : ""}" data-post="${capId}" ${isTtPosted && p.inbox_done ? 'style="opacity:0.65"' : ""}>
     <div class="plat-thumb">${thumbHtml}${p.duration ? `<span class="du">${fmt(p.duration)}</span>` : ""}</div>
     <div style="min-width:0">
       <div class="plat-ref">
         ${stPill}
+        ${sentPill}
         <span class="pill">${esc(p.format || "9:16")}</span>
         ${prio}
         ${p.creator_name ? `<span class="pill">${esc(p.creator_name)}</span>` : ""}
+        ${p.yt_warning ? `<span class="pill bad" title="${esc(p.yt_warning)}">Aviso YT: ${esc(p.yt_warning)}</span>` : ""}
+        ${p.views ? `<span class="pill">${esc(p.views)} views</span>` : ""}
+        ${p.likes ? `<span class="pill">${esc(p.likes)} likes</span>` : ""}
         ${p.hook ? `<span class="plat-hook" title="Texto queimado no topo do vídeo para identificar rápido no celular">Gancho: ${esc(p.hook)}</span>` : ""}
         ${p.thumb_text ? `<span class="pill brand">Capa: ${esc(p.thumb_text)}</span>` : ""}
       </div>
@@ -2618,7 +2884,13 @@ function platPostCard(p, plat) {
       ${p.error ? `<div class="err" style="margin-bottom:8px">${esc(p.error)}</div>` : ""}
       <textarea class="plat-capbox" readonly rows="4" data-captext="${capId}">${esc(p.caption_ready || p.title || "")}</textarea>
       <div class="plat-acts">
-        <button class="btn sm primary" type="button" data-act="copycap" data-id="${capId}">${ic("copy")}Copiar legenda pronta</button>
+        ${isTtPosted && !p.inbox_done
+          ? `<button class="btn sm primary" type="button" data-act="ttcopyfinish" data-id="${capId}">${ic("check")}Copiar legenda + Marcar publicado</button>`
+          : ""}
+        <button class="btn sm ${isTtPosted && !p.inbox_done ? "" : "primary"}" type="button" data-act="copycap" data-id="${capId}">${ic("copy")}Copiar legenda pronta</button>
+        ${isTtPosted
+          ? `<button class="btn sm" type="button" data-act="ttinboxtoggle" data-id="${capId}" data-done="${p.inbox_done ? "0" : "1"}">${p.inbox_done ? "Voltar p/ pendente" : "Só marcar publicado"}</button>`
+          : ""}
         ${p.hashtags_ready ? `<button class="btn sm" type="button" data-act="copytags" data-id="${capId}" data-t="${esc(p.hashtags_ready)}">Copiar #hashtags</button>` : ""}
         ${p.cover_dl ? `<a class="btn sm" href="${esc(p.cover_dl)}" download>${ic("down")}Baixar capa</a>` : ""}
         ${p.status === "scheduled" ? `<button class="btn sm" type="button" data-act="ppostnow" data-id="${capId}" data-j="${esc(p.job)}" data-c="${esc(p.clip)}" data-acc="${esc(p.account)}">${ic("send")}Enviar agora</button>` : ""}
@@ -2639,21 +2911,94 @@ function drawPlatformView(plat) {
   const posts = (o.posts || []).filter(p => p.platform === plat);
   const sched = posts.filter(p => p.status === "scheduled" || p.status === "posting");
   const inboxOrDone = posts.filter(p => p.status === "posted");
+  const ytWarns = plat === "youtube" ? inboxOrDone.filter(p => p.yt_warning) : [];
+  const ttPending = plat === "tiktok" ? inboxOrDone.filter(p => !p.inbox_done) : [];
+  const ttFinished = plat === "tiktok" ? inboxOrDone.filter(p => p.inbox_done) : [];
+  const ttOrder = S.ttInboxOrder || "asc";
+  let shownDone = (plat === "youtube" && S.ytOnlyWarn) ? ytWarns : inboxOrDone;
+  if (plat === "tiktok") {
+    shownDone = (S.ttShowDone ? [...inboxOrDone] : [...ttPending]).sort((a, b) => {
+      const ta = Number(a.posted_at || a.due_at || 0), tb = Number(b.posted_at || b.due_at || 0);
+      return ttOrder === "asc" ? ta - tb : tb - ta;
+    });
+  }
   const failed = posts.filter(p => p.status === "failed");
+  const ttb = S.ttBrowser || o.tiktok_browser || {};
+  const ttPubMode = pref.publish_mode || "api_inbox";
+  const ttLogin = ttb.login || {};
+  const ttQrActive = ttLogin.state === "starting" || ttLogin.state === "qr_ready" || ttLogin.state === "waiting_visible";
+
+  const ttStudioCard = plat === "tiktok" ? `<div class="card" id="ttstudio-card">
+      <div class="card-head">
+        <div>
+          <h2>Automação 100% Invisível — TikTok Studio (Playwright)</h2>
+          <p class="sub">Publica direto como <b>Público</b> com legenda SEO + #hashtags usando o Chrome oficial em segundo plano (<code>--headless=new</code>), sem abrir janelas nem depender da Caixa de Entrada.</p>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          ${ttb.connected
+            ? `<span class="pill ok">Conectado ${esc(ttb.username || "@tiktok")} · Invisível</span>`
+            : `<span class="pill warn">${ttb.available ? "Sessão desconectada" : "Chrome/Playwright indisponível"}</span>`}
+        </div>
+      </div>
+      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+        <label class="f" style="min-width:290px;margin:0">Modo de publicação no TikTok
+          <select data-act-change="ttpubmode">
+            ${opts({
+              browser: "100% Automático Público (TikTok Studio Invisível)",
+              hybrid: "Híbrido (TikTok Studio Invisível → Fallback API Inbox)",
+              api_inbox: "Apenas API Oficial (Inbox / Rascunho manual)",
+            }, ttPubMode)}
+          </select>
+        </label>
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:16px">
+          <button class="btn sm primary" type="button" data-act="ttqrstart" ${!ttb.available ? "disabled" : ""}>${ic("plug")}${ttb.connected ? "Reconectar por QR Code" : "Conectar por QR Code (Invisível)"}</button>
+          <button class="btn sm" type="button" data-act="ttbcheck" ${!ttb.available ? "disabled" : ""}>Verificar sessão</button>
+          ${ttb.has_last_shot ? `<button class="btn sm" type="button" data-act="ttbshot">${S.ttShowShot ? "Ocultar último print" : "Ver último print silencioso"}</button>` : ""}
+          <button class="btn sm ghost" type="button" data-act="ttvislogin" ${!ttb.available ? "disabled" : ""} title="Use somente se o TikTok pedir verificação humana no login">Abrir navegador (Plano B)</button>
+          ${ttb.connected ? `<button class="btn sm" type="button" data-act="ttbdisc">Desconectar</button>` : ""}
+        </div>
+      </div>
+      ${ttb.last_error && !ttQrActive ? `<div class="err" style="margin-bottom:10px">${esc(ttb.last_error)}</div>` : ""}
+      ${ttQrActive || ttLogin.state === "needs_visible" || ttLogin.state === "error" || ttLogin.state === "timeout" || ttLogin.state === "connected" ? `
+        <div class="note" style="margin-top:8px;align-items:flex-start;flex-direction:column;gap:10px">
+          <div class="row" style="justify-content:space-between;width:100%;align-items:center;gap:8px">
+            <span><b>Status do Login TikTok Studio:</b> ${esc(ttLogin.message || ttLogin.state)}</span>
+            ${ttQrActive ? `<button class="btn sm" type="button" data-act="ttqrcancel">Cancelar</button>` : ""}
+          </div>
+          ${ttb.has_qr && ttLogin.state === "qr_ready" ? `
+            <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:10px;background:#fff;border-radius:10px;border:1px solid var(--line)">
+              <img src="/api/tiktok/browser/qr?v=${ttb.qr_seq || 0}_${ttb.qr_mtime || 0}" alt="QR Code TikTok Studio" style="width:210px;height:210px;object-fit:contain;border-radius:6px">
+              <div style="color:#111;max-width:340px;font-size:13px;line-height:1.45">
+                <b>Escaneie pelo app do TikTok no celular:</b><br>
+                1. Abra o TikTok → Perfil → <b>≡</b> → <b>Meu código QR</b> → ícone de câmera no topo.<br>
+                2. Aponte para este QR Code e toque em <b>Confirmar login</b>.<br>
+                3. Pronto! O QR renova sozinho se expirar e, após conectado, todas as postagens rodam 100% invisíveis em background.
+              </div>
+            </div>` : ""}
+        </div>` : ""}
+      ${S.ttShowShot && ttb.has_last_shot ? `
+        <div style="margin-top:12px">
+          <div class="sub" style="margin-bottom:6px">Último print silencioso do TikTok Studio (capturado em segundo plano):</div>
+          <img src="/api/tiktok/browser/shot?v=${ttb.last_shot_mtime || Date.now()}" alt="Último print TikTok Studio" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid var(--line)">
+        </div>` : ""}
+    </div>` : "";
 
   const metaNote = plat === "tiktok"
-    ? `<div class="note" style="margin-bottom:14px">${ic("warn")}<span><b>Modo Caixa de Entrada (Inbox):</b> enquanto o App do TikTok estiver em análise, os vídeos chegam nas notificações do celular sem legenda/capa. Use o <b>Gancho</b> para localizar o vídeo e clique em <b>Copiar legenda pronta</b> ou <b>Baixar capa</b>.</span></div>`
+    ? (ttPubMode !== "api_inbox" && ttb.connected
+      ? `<div class="note" style="margin-bottom:14px">${ic("check")}<span><b>Automação Invisível Ativa:</b> os vídeos da fila abaixo são publicados automaticamente como <b>Públicos</b> com legenda SEO + #hashtags pelo TikTok Studio em segundo plano (<code>--headless=new</code>), sem abrir nenhuma janela.</span></div>`
+      : `<div class="note" style="margin-bottom:14px">${ic("warn")}<span><b>Modo Caixa de Entrada (Inbox) Cronológico:</b> conecte o <b>TikTok Studio por QR Code</b> acima para ativar publicação 100% automática e pública em background, ou use a fila cronológica abaixo para copiar e colar legendas.</span></div>`)
     : plat === "youtube"
-      ? `<p class="help" style="margin-bottom:14px"><b>Vídeos Longos 16:9 (10–20 min)</b> entram em <b>Prioridade 1</b> com capa automática em colagem (1280x720). Shorts derivados entram em P2.</p>`
+      ? `<p class="help" style="margin-bottom:14px"><b>Vídeos Longos 16:9 (10–45 min)</b> entram em <b>Prioridade 1</b> com capa automática em colagem (1280x720). Shorts derivados entram em P2.</p>`
       : `<p class="help" style="margin-bottom:14px">Reels recebem legenda SEO + hashtags automáticas e enviam a capa em colagem quando o túnel HTTPS está ativo.</p>`;
 
-  const cfgHtml = `<div class="card">
+  const topSummaryHtml = `<div class="card">
       <div class="card-head">
         <div><h2>${esc(label)} · Contas e Status</h2>
           <p class="sub">${accs.length ? accs.map(a => `${esc(a.name)}${a.detail ? " (" + esc(a.detail) + ")" : ""}`).join(" · ") : `Nenhuma conta ${esc(label)} conectada ainda.`}</p>
         </div>
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <button class="btn sm primary" type="button" data-act="qctrl" data-p="${esc(plat)}">${ic("sliders")}Controlar fila</button>
+          ${plat === "youtube" ? `<button class="btn sm" type="button" data-act="ytcheck">${ic("warn")}Verificar avisos YT</button>` : ""}
           <button class="btn sm ${isPaused ? "plat-paused" : ""}" data-act="pauseplat" data-p="${esc(plat)}">${ic(isPaused ? "play" : "pause")}${isPaused ? `Retomar ${esc(label)}` : `Pausar só ${esc(label)}`}</button>
           <button class="btn sm" data-act="go" data-v="settings" data-tab="covers">${ic("image")}Capa Padrão</button>
           <button class="btn sm" data-act="go" data-v="settings" data-tab="apps">${ic("plug")}Contas conectadas</button>
@@ -2662,11 +3007,13 @@ function drawPlatformView(plat) {
       ${metaNote}
       <div class="tiles" style="margin-bottom:0">
         <div class="tile"><i>${ic("clock")}</i><b>${sched.length}</b><span>Na fila (${esc(label)})</span></div>
-        <div class="tile"><i>${ic("check")}</i><b>${inboxOrDone.length}</b><span>${plat === "tiktok" ? "Enviados / Inbox" : "Postados recentes"}</span></div>
-        <div class="tile"><i>${ic("warn")}</i><b>${failed.length}</b><span>Falharam</span></div>
+        <div class="tile"><i>${ic("check")}</i><b>${plat === "tiktok" ? (o.tiktok_inbox_pending ?? ttPending.length) : inboxOrDone.length}</b><span>${plat === "tiktok" ? "Pendentes no Inbox" : "Postados recentes"}</span></div>
+        <div class="tile"><i>${ic("warn")}</i><b>${plat === "youtube" ? ytWarns.length : failed.length}</b><span>${plat === "youtube" ? "Avisos / Bloqueios YT" : "Falharam"}</span></div>
         <div class="tile"><i>${ic("sliders")}</i><b>${esc(pref.gap_min ?? (plat === "tiktok" ? 120 : 90))} min</b><span>Intervalo mínimo</span></div>
       </div>
-    </div>
+    </div>`;
+
+  const cfgFormHtml = `<div id="vchart-${esc(plat)}"></div>
     <div class="card" id="platcfg">
       <div class="card-head"><div><h2>Configurações exclusivas — ${esc(label)}</h2><p class="sub">Intervalo, limites, privacidade, CTA e hashtags aplicados especificamente no ${esc(label)}.</p></div>
         <button class="btn primary sm" type="button" data-act="platcfgsave" data-p="${esc(plat)}">${ic("check")}Salvar ${esc(label)}</button></div>
@@ -2675,16 +3022,27 @@ function drawPlatformView(plat) {
         <label class="f">Máximo de posts por dia<input type="number" min="0" max="500" data-pk="daily_cap" value="${esc(pref.daily_cap ?? 12)}"></label>
         <label class="f">Nota mínima para auto-postar (0–100)<input type="number" min="0" max="100" data-pk="min_score" value="${esc(pref.min_score ?? 80)}"></label>
         <label class="f">Privacidade padrão<select data-pk="privacy">${opts({public:"Público", unlisted:"Não listado", private:"Privado"}, pref.privacy || "public")}</select></label>
+        ${plat === "tiktok" ? `<label class="f">Modo de publicação TikTok<select data-pk="publish_mode">${opts({browser:"100% Automático Público (Playwright Invisível)", hybrid:"Híbrido (Playwright → Fallback Inbox)", api_inbox:"Apenas API Inbox (Manual)"}, pref.publish_mode || "api_inbox")}</select></label>` : ""}
         <label class="f span">Hashtags SEO padrão (${esc(label)}, separadas por vírgula)<input data-pk="hashtags" value="${esc(pref.hashtags || "")}" placeholder="GTA6, GTA6Brasil, ViceCity"></label>
         <label class="f span">Chamada para ação (CTA) padrão nos comentários<input data-pk="cta" value="${esc(pref.cta || "")}" placeholder="O que você achou dessa cena? Comenta aí!"></label>
         <label class="f span">Rodapé fixo / Créditos<input data-pk="footer" value="${esc(pref.footer || "")}" placeholder="Cortes de @streamer"></label>
       </div>
     </div>`;
 
+  const ttControls = plat === "tiktok"
+    ? `<div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn sm ${ttOrder === "asc" ? "primary" : ""}" type="button" data-act="ttorder">${ttOrder === "asc" ? "Ordem: Mais antigos → novos (Cronológica)" : "Ordem: Mais recentes → antigos"}</button>
+        <button class="btn sm ${S.ttShowDone ? "primary" : ""}" type="button" data-act="ttshowdone">${S.ttShowDone ? `Ocultar publicados (${ttFinished.length})` : `Mostrar já publicados (${ttFinished.length})`}</button>
+      </div>`
+    : (plat === "youtube"
+      ? `<button class="btn sm ${S.ytOnlyWarn ? "primary" : ""}" type="button" data-act="ytwarnfilter">${ic("warn")}${S.ytOnlyWarn ? `Mostrando avisos (${ytWarns.length})` : `Apenas com avisos (${ytWarns.length})`}</button>`
+      : "");
+
   const queueHtml = `<div class="card">
-      <div class="card-head"><div><h2>${plat === "tiktok" ? "Prontos no Inbox / Postados (Copiar Legenda e Capa)" : "Postados recentes — " + esc(label)}</h2>
-        <p class="sub">Clique para copiar a legenda completa com palavras-chave SEO e hashtags, ou baixar a capa.</p></div></div>
-      ${inboxOrDone.length ? `<div class="plat-list">${inboxOrDone.slice(0, 15).map(p => platPostCard(p, plat)).join("")}</div>` : `<p class="help">Nenhum item enviado ainda nesta plataforma.</p>`}
+      <div class="card-head"><div><h2>${plat === "tiktok" ? `Inbox TikTok — Ordem Cronológica (${ttPending.length} pendente${ttPending.length === 1 ? "" : "s"})` : "Postados recentes — " + esc(label)}</h2>
+        <p class="sub">${plat === "tiktok" ? "Cada card segue a ordem exata em que o vídeo foi enviado ao rascunho do TikTok. Copie a legenda e marque como publicado em 1 clique." : "Clique para copiar a legenda completa com palavras-chave SEO e hashtags, ou baixar a capa."}</p></div>
+        ${ttControls}</div>
+      ${shownDone.length ? `<div class="plat-list">${shownDone.slice(0, plat === "tiktok" ? 50 : 15).map(p => platPostCard(p, plat)).join("")}</div>` : `<p class="help">${plat === "tiktok" ? (ttFinished.length ? "Todos os vídeos enviados ao Inbox já foram marcados como publicados! Clique em 'Mostrar já publicados' para revisar." : "Nenhum vídeo enviado ao Inbox ainda.") : (plat === "youtube" && S.ytOnlyWarn ? "Nenhum vídeo com aviso de região, idade ou copyright encontrado." : "Nenhum item enviado ainda nesta plataforma.")}</p>`}
     </div>
     <div class="card">
       <div class="card-head"><div><h2>Fila agendada e falhas — ${esc(label)}</h2>
@@ -2692,12 +3050,245 @@ function drawPlatformView(plat) {
       ${(sched.length || failed.length) ? `<div class="plat-list">${[...sched, ...failed].slice(0, 40).map(p => platPostCard(p, plat)).join("")}</div>` : `<p class="help">Nada aguardando na fila do ${esc(label)}.</p>`}
     </div>`;
 
+  const cfgHtml = plat === "tiktok" ? (topSummaryHtml + ttStudioCard) : (topSummaryHtml + cfgFormHtml);
+  const fullQueueHtml = plat === "tiktok" ? (queueHtml + cfgFormHtml) : queueHtml;
+
   if (!$("#platcfg") || !$("#platcfg").contains(document.activeElement) || box.dataset.plat !== plat) {
     box.dataset.plat = plat;
-    put(box, cfgHtml + `<div id="platqueue">${queueHtml}</div>`);
+    put(box, cfgHtml + `<div id="platqueue">${fullQueueHtml}</div>`);
   } else {
-    put($("#platqueue"), queueHtml);
+    put($("#platqueue"), fullQueueHtml);
   }
+  const modeSel = box.querySelector('[data-act-change="ttpubmode"]');
+  if (modeSel && !modeSel.dataset.wired) {
+    modeSel.dataset.wired = "1";
+    modeSel.addEventListener("change", async () => {
+      try {
+        await send("/api/settings", {platform_prefs: {tiktok: {publish_mode: modeSel.value}}}, "PUT");
+        toast("Modo de publicação do TikTok atualizado!", "ok");
+        loadOverview();
+      } catch (e) { toast(e.message, "bad"); }
+    });
+  }
+  renderViewsCard(plat);
+  ensureViewsChart(plat);
+}
+let _ttQrPollTimer = null;
+let _ttQrLastSig = "";
+function startTtQrPolling() {
+  if (_ttQrPollTimer) clearInterval(_ttQrPollTimer);
+  _ttQrLastSig = "";
+  _ttQrPollTimer = setInterval(async () => {
+    try {
+      const st = await api("/api/tiktok/browser/status");
+      const sig = JSON.stringify([st.connected, st.has_qr, st.qr_seq, st.qr_mtime, st.last_error, st.login?.state, st.login?.message]);
+      S.ttBrowser = st;
+      if (sig !== _ttQrLastSig) {
+        _ttQrLastSig = sig;
+        if (S.view === "tiktok") drawPlatformView("tiktok");
+      }
+      const ls = st.login?.state || "idle";
+      if (!["starting", "qr_ready", "waiting_visible"].includes(ls)) {
+        clearInterval(_ttQrPollTimer);
+        _ttQrPollTimer = null;
+        if (st.connected) {
+          toast("TikTok Studio conectado! Publicação 100% invisível pronta.", "ok");
+          loadOverview();
+        }
+      }
+    } catch {
+      clearInterval(_ttQrPollTimer);
+      _ttQrPollTimer = null;
+    }
+  }, 1500);
+}
+const VCHART = { cfg: {}, data: {}, at: {}, qk: {} };
+const VCHART_COLORS = { youtube: "#FF2E93", instagram: "#8B5CF6", tiktok: "#36E2D0" };
+function vcCfg(scope) {
+  if (!VCHART.cfg[scope]) {
+    VCHART.cfg[scope] = {
+      days: 14,
+      platform: scope === "home" ? "" : scope,
+      format: "",
+      creator: "",
+      start_day: "",
+      end_day: "",
+      mode: "posted",
+    };
+  }
+  if (scope !== "home") VCHART.cfg[scope].platform = scope;
+  return VCHART.cfg[scope];
+}
+function vcQuery(cfg) {
+  const q = new URLSearchParams();
+  q.set("days", String(cfg.days ?? 14));
+  if (cfg.platform) q.set("platform", cfg.platform);
+  if (cfg.format) q.set("format", cfg.format);
+  if (cfg.creator) q.set("creator", cfg.creator);
+  if (cfg.start_day && cfg.end_day) { q.set("start_day", cfg.start_day); q.set("end_day", cfg.end_day); }
+  if (cfg.mode && cfg.mode !== "posted") q.set("mode", cfg.mode);
+  return q.toString();
+}
+function fmtCompactNum(n) {
+  const v = Number(n || 0);
+  if (v >= 1_000_000) return (v / 1_000_000).toFixed(v >= 10_000_000 ? 0 : 1).replace(".", ",") + "M";
+  if (v >= 1_000) return (v / 1_000).toFixed(v >= 100_000 ? 0 : 1).replace(".", ",") + "k";
+  return Math.round(v).toLocaleString("pt-BR");
+}
+function viewsSvgChart(days, platFilter, scope) {
+  const W = 960, H = 235, pl = 52, pr = 12, pt = 14, pb = 28;
+  const n = Math.max(1, days.length), ch = H - pt - pb, cw = (W - pl - pr) / n;
+  const peak = Math.max(1, ...days.map(d => Number(d.views || 0)));
+  const mag = Math.pow(10, Math.floor(Math.log10(peak)));
+  const niceStep = Math.max(1, Math.ceil((peak / 4) / (mag / 2 || 1)) * (mag / 2 || 1));
+  const top = niceStep * 4;
+  const y = v => pt + ch * (1 - v / top);
+  let g = "";
+  for (let i = 0; i <= 4; i++) {
+    const val = i * niceStep;
+    g += `<line class="gl" x1="${pl}" x2="${W - pr}" y1="${y(val)}" y2="${y(val)}"/>`
+      + `<text x="${pl - 8}" y="${y(val) + 4}" text-anchor="end">${fmtCompactNum(val)}</text>`;
+  }
+  const bw = Math.max(3, Math.min(28, cw * 0.64));
+  const labelEvery = n <= 14 ? 1 : n <= 31 ? 3 : n <= 60 ? 6 : 10;
+  const linePts = [];
+  days.forEach((d, i) => {
+    const cx = pl + i * cw + cw / 2;
+    const x0 = cx - bw / 2;
+    const vTot = Number(d.views || 0);
+    const lab = new Date(d.day + "T12:00").toLocaleDateString("pt-BR", {day:"2-digit", month:"short"}).replace(".", "");
+    linePts.push(`${cx.toFixed(1)},${y(vTot).toFixed(1)}`);
+    let bars = "";
+    if (!platFilter) {
+      let accY = y(0);
+      for (const plKey of ["youtube", "instagram", "tiktok"]) {
+        const pv = Number(d[plKey] || 0);
+        if (pv <= 0) continue;
+        const bh = Math.max(2, ch * pv / top);
+        accY -= bh;
+        bars += `<rect x="${x0.toFixed(1)}" y="${accY.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="${VCHART_COLORS[plKey]}"/>`;
+      }
+    } else if (vTot > 0) {
+      const bh = Math.max(2, ch * vTot / top);
+      bars = `<rect x="${x0.toFixed(1)}" y="${(y(0) - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${VCHART_COLORS[platFilter] || "var(--brand)"}"/>`;
+    }
+    const tipParts = [
+      `${lab}: ${vTot.toLocaleString("pt-BR")} visualizações (${d.posts || 0} post${d.posts === 1 ? "" : "s"})`,
+      !platFilter ? `YT ${Number(d.youtube || 0).toLocaleString("pt-BR")} · IG ${Number(d.instagram || 0).toLocaleString("pt-BR")} · TT ${Number(d.tiktok || 0).toLocaleString("pt-BR")}` : "",
+      d.top_title ? `Destaque: ${d.top_title} (${Number(d.top_views || 0).toLocaleString("pt-BR")})` : "",
+    ].filter(Boolean).join(" — ");
+    g += `<g class="vc-col" data-vscope="${esc(scope)}" data-vidx="${i}">
+      <title>${esc(tipParts)}</title>
+      <rect class="hit" x="${(pl + i * cw).toFixed(1)}" y="${pt}" width="${cw.toFixed(1)}" height="${ch}"/>
+      ${bars}
+    </g>`;
+    if (i === n - 1 || i % labelEvery === 0) {
+      g += `<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle">${i === n - 1 ? "Hoje" : lab}</text>`;
+    }
+  });
+  if (days.length > 1 && days.some(d => d.views > 0)) {
+    const strokeCol = platFilter ? (VCHART_COLORS[platFilter] || "var(--brand)") : "var(--ai)";
+    g += `<polyline fill="none" stroke="${strokeCol}" stroke-width="1.6" stroke-opacity="0.55" points="${linePts.join(" ")}"/>`;
+  }
+  const empty = days.every(d => !d.views)
+    ? `<text class="none" x="${(W + pl - pr) / 2}" y="${pt + ch / 2}" text-anchor="middle">Nenhuma visualização registrada neste período/filtro</text>`
+    : "";
+  return `<svg class="vc-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Visualizações por dia">${g}${empty}</svg>`;
+}
+function renderViewsCard(scope) {
+  const slot = $(`#vchart-${scope}`);
+  if (!slot) return;
+  const cfg = vcCfg(scope);
+  const data = VCHART.data[scope];
+  const isHome = scope === "home";
+  const platTitle = isHome ? "Visualizações por dia" : `Visualizações por dia — ${PLAT_LABEL[scope] || scope}`;
+  const periodBtns = [[7, "7D"], [14, "14D"], [28, "28D"], [90, "90D"], [0, "Tudo"]].map(([v, lb]) =>
+    `<button type="button" class="${(!cfg.start_day && Number(cfg.days) === v) ? "on" : ""}" data-act="vdays" data-s="${esc(scope)}" data-d="${v}">${lb}</button>`
+  ).join("");
+  const platBtns = isHome ? [["", "Todas"], ["youtube", "YouTube"], ["instagram", "Instagram"], ["tiktok", "TikTok"]].map(([v, lb]) =>
+    `<button type="button" class="${cfg.platform === v ? "on" : ""}" data-act="vplat" data-s="${esc(scope)}" data-p="${v}">${lb}</button>`
+  ).join("") : "";
+  const creatorsList = data?.creators || (S.overview?.creators || []).map(c => ({id: c.id, name: c.name}));
+  const showFmtFilter = isHome || scope === "youtube";
+  const sm = data?.summary || {};
+  const days = data?.days || [];
+  const fmtBr = d => d && d.length === 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : "–";
+  const byPl = sm.by_platform || {};
+  const platBreak = isHome && !cfg.platform
+    ? `<div class="legend" style="margin-bottom:8px">
+        <span><i style="background:${VCHART_COLORS.youtube}"></i>YouTube (${fmtCompactNum(byPl.youtube || 0)})</span>
+        <span><i style="background:${VCHART_COLORS.instagram}"></i>Instagram (${fmtCompactNum(byPl.instagram || 0)})</span>
+        <span><i style="background:${VCHART_COLORS.tiktok}"></i>TikTok (${fmtCompactNum(byPl.tiktok || 0)})</span>
+      </div>` : "";
+  const activePlat = cfg.platform || (isHome ? "" : scope);
+  const apiNote = (activePlat === "instagram" && (sm.total_views || 0) === 0 && (sm.total_posts || 0) > 0)
+    ? `<p class="sub" style="margin:0 0 10px">Nota: ${sm.total_posts} Reels postados no período. A API do Meta exige a permissão <code>instagram_manage_insights</code> para liberar a contagem de views.</p>`
+    : (activePlat === "tiktok" && (sm.total_views || 0) === 0 && (sm.total_posts || 0) > 0)
+      ? `<p class="sub" style="margin:0 0 10px">Nota: ${sm.total_posts} vídeos enviados ao Inbox do TikTok no período. A leitura de visualizações depende de escopo <code>video.list</code> após auditoria do app.</p>`
+      : "";
+  const topV = sm.top_video;
+  const topHtml = topV ? `<div class="vc-top">
+      <div><span class="pill ok">Top do período</span> ${topV.url ? `<a class="lnk" href="${esc(topV.url)}" target="_blank" rel="noopener"><b>${esc(topV.title)}</b></a>` : `<b>${esc(topV.title)}</b>`}
+        <span class="sub">· ${esc(PLAT_LABEL[topV.platform] || topV.platform)} · ${topV.format === "16:9" ? "Longo 16:9" : "Curto 9:16"}${topV.creator_name ? " · " + esc(topV.creator_name) : ""} · ${fmtBr(topV.day)}</span></div>
+      <div><b>${Number(topV.views || 0).toLocaleString("pt-BR")} views</b>${topV.likes ? ` <span class="sub">(${Number(topV.likes).toLocaleString("pt-BR")} likes)</span>` : ""}</div>
+    </div>` : "";
+  const modeSub = cfg.mode === "delta"
+    ? (sm.has_snapshots ? "Ganho real diário (snapshots)." : "Ganho diário começa a acumular a partir das próximas atualizações de views.")
+    : "Visualizações acumuladas por dia de publicação.";
+  const kpisHtml = data ? `<div class="vc-kpis">
+      <div class="vc-kpi"><b>${Number(sm.total_views || 0).toLocaleString("pt-BR")}</b><span>Total no período</span></div>
+      <div class="vc-kpi"><b>${Number(sm.avg_per_day || 0).toLocaleString("pt-BR", {maximumFractionDigits:1})}</b><span>Média por dia (${sm.span_days || days.length}d)</span></div>
+      <div class="vc-kpi"><b>${sm.peak_views ? Number(sm.peak_views).toLocaleString("pt-BR") : "0"}</b><span>Pico${sm.peak_day ? " em " + fmtBr(sm.peak_day) : ""}</span></div>
+      <div class="vc-kpi"><b>${Number(sm.total_posts || 0).toLocaleString("pt-BR")}</b><span>Vídeos postados</span></div>
+    </div>` : `<p class="sub" style="margin:6px 0 12px">Carregando dados de visualizações…</p>`;
+
+  slot.innerHTML = `<div class="card">
+      <div class="vc-head">
+        <div><h2>${esc(platTitle)}</h2><p class="sub">${esc(modeSub)}</p></div>
+        <div class="vc-controls">
+          <div class="vc-seg" role="group" aria-label="Período">${periodBtns}</div>
+          ${isHome ? `<div class="vc-seg" role="group" aria-label="Plataforma">${platBtns}</div>` : ""}
+          <button class="btn sm" type="button" data-act="vrefresh" data-s="${esc(scope)}" title="Buscar visualizações atualizadas nas plataformas agora">${ic("refresh")}Atualizar views</button>
+        </div>
+      </div>
+      <div class="vc-filters">
+        ${showFmtFilter ? `<select data-vf="format" data-s="${esc(scope)}" aria-label="Filtrar por formato">
+          <option value=""${cfg.format === "" ? " selected" : ""}>Todos formatos</option>
+          <option value="9:16"${cfg.format === "9:16" ? " selected" : ""}>Curtos (9:16)</option>
+          <option value="16:9"${cfg.format === "16:9" ? " selected" : ""}>Longos (16:9)</option>
+        </select>` : ""}
+        <select data-vf="creator" data-s="${esc(scope)}" aria-label="Filtrar por criador">
+          <option value=""${cfg.creator === "" ? " selected" : ""}>Todos criadores</option>
+          ${creatorsList.map(c => `<option value="${esc(c.id)}"${cfg.creator === c.id ? " selected" : ""}>${esc(c.name)}</option>`).join("")}
+        </select>
+        <div class="vc-seg" role="group" aria-label="Modo de contagem">
+          <button type="button" class="${cfg.mode !== "delta" ? "on" : ""}" data-act="vmode" data-s="${esc(scope)}" data-m="posted">Por postagem</button>
+          <button type="button" class="${cfg.mode === "delta" ? "on" : ""}" data-act="vmode" data-s="${esc(scope)}" data-m="delta">Ganho/dia</button>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--dim)">De <input type="date" data-vf="start_day" data-s="${esc(scope)}" value="${esc(cfg.start_day || "")}"></label>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--dim)">Até <input type="date" data-vf="end_day" data-s="${esc(scope)}" value="${esc(cfg.end_day || "")}"></label>
+        ${(cfg.start_day || cfg.end_day || cfg.format || cfg.creator || (isHome && cfg.platform)) ? `<button class="btn sm ghost" type="button" data-act="vclear" data-s="${esc(scope)}">Limpar filtros</button>` : ""}
+      </div>
+      ${apiNote}
+      ${kpisHtml}
+      ${platBreak}
+      <div class="vc-chart-wrap">${data ? viewsSvgChart(days, activePlat, scope) : ""}</div>
+      <div class="vc-hover-bar" id="vtip-${esc(scope)}"><span>Passe o mouse sobre um dia no gráfico para ver detalhes e o vídeo destaque.</span></div>
+      ${topHtml}
+    </div>`;
+}
+async function ensureViewsChart(scope, force = false) {
+  const cfg = vcCfg(scope);
+  const q = vcQuery(cfg);
+  const fresh = VCHART.qk[scope] === q && VCHART.data[scope] && (Date.now() - (VCHART.at[scope] || 0) < 30000);
+  if (!force && fresh) return;
+  try {
+    const res = await api("/api/views?" + q);
+    VCHART.data[scope] = res;
+    VCHART.at[scope] = Date.now();
+    VCHART.qk[scope] = q;
+    renderViewsCard(scope);
+  } catch {}
 }
 function barChart(daily) {
   const W = 720, H = 230, pl = 30, pb = 28, pt = 12, n = daily.length, ch = H - pt - pb;
@@ -2748,7 +3339,7 @@ function drawOverview() {
   });
   const prioTag = p => (p.priority === 1 ? `<span class="pill">P1 · 16:9</span> ` : p.priority === 2 ? `<span class="pill">P2 · Derivado</span> ` : "")
     + (p.duration ? `<span class="pill">${fmt(p.duration)}</span> ` : "")
-    + (p.optimized ? `<span class="pill ok" title="Inclui CTA de comentário, hashtags PT-BR (#GTA6Brasil), curadoria score 85+ e capa de alto contraste">Otimizado</span> ` : "");
+    + (p.optimized ? `<span class="pill ok" title="Inclui CTA de comentário, hashtags SEO, curadoria score 82+ e capa de alto contraste">Otimizado</span> ` : "");
   const stampPt = ts => ts ? new Date(ts * 1000).toLocaleString("pt-BR", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"}) : "–";
   const prepHtml = p => {
     const mTxt = stampPt(p.made_at);
@@ -2842,11 +3433,27 @@ function drawOverview() {
       ? `Postagens ativas — pausada em: ${pausedPlats.map(x => PLAT_LABEL[x] || x).join(", ")}.`
       : `Clipes saem conforme o ritmo da fila (${o.queue_cfg?.short_daily_cap ? o.queue_cfg.short_daily_cap + " curtos/dia" : (o.queue_cfg?.short_period_cap ?? 2) + "/período"} · ${o.queue_cfg?.long_daily_cap ?? 2} longos/dia).`;
 
+  const rw = o.runway || {};
+  const rwRiskMeta = r => r === "high" ? ["bad", "Risco alto de hype"] : r === "warn" ? ["warn", "Atenção ao hype"] : r === "ok" ? ["ok", "Ritmo saudável"] : ["", "Sem fila"];
+  const fmtDateBr = d => d && d.length === 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : "–";
+  const ovRunwayHtml = Object.keys(rw).length ? `<div class="card"><div class="card-head"><div><h2>Cobertura da fila (até quando há conteúdo)</h2><p class="sub">Calculado pelo ritmo e intervalos atuais de cada plataforma.${o.queue_cfg?.hype_first ? " · <b>Modo Hype ativo</b> (novos clipes priorizados)." : ""}</p></div>
+      <div class="ov-acts"><button class="btn sm primary" type="button" data-act="go" data-v="calendar">${ic("calendar")}Abrir Calendário e Simulador</button></div></div>
+      <div class="ov-rw">${["yt_shorts", "ig_reels", "tiktok", "yt_long"].map(k => {
+        const b = rw[k]; if (!b) return "";
+        const [cls, rLbl] = rwRiskMeta(b.hype_risk);
+        return `<button type="button" class="ov-rw-i" data-act="calopenplat" data-p="${esc(b.platform)}" title="Abrir calendário filtrado por ${esc(b.label)}">
+          <div class="rw-top"><b>${esc(b.label)}</b><span class="pill ${cls}">${esc(rLbl)}</span></div>
+          <div style="font-size:17px;font-weight:700;color:var(--brand-ink);margin-top:2px">${b.queued_total} <span class="sub" style="font-size:12px;font-weight:500">na fila · ${b.days_remaining}d</span></div>
+          <div class="rw-meta">Até <b>${fmtDateBr(b.last_day)}</b> · ${b.effective_daily_cap}/dia (gap ${b.effective_gap_min}m)${b.paused ? ` · <span style="color:var(--bad)">Pausada</span>` : ""}</div>
+        </button>`;
+      }).join("")}</div></div>` : "";
+
   put(box, `<div class="tiles">
       <div class="tile"><i>${ic("radio")}</i><b>${o.recording}</b><span>Gravando agora</span></div>
       <div class="tile"><i>${ic("scissors")}</i><b>${sum("clips_today")}</b><span>Clipes hoje</span></div>
       <div class="tile"><i>${ic("send")}</i><b>${sum("posted_today")}</b><span>Postados hoje</span></div>
       <div class="tile"><i>${ic(sum("failed") ? "warn" : "clock")}</i><b>${sum("queued")}</b><span>Na fila para postar${sum("failed") ? ` · <span style="color:var(--bad)">${sum("failed")} falharam</span>` : ""}</span></div></div>
+    ${ovRunwayHtml}
     <div class="home-grid">
       <div class="card"><div class="card-head"><div><h2>Atividade</h2><p class="sub">Últimos 14 dias</p></div>
           <div class="kpis"><div class="kpi"><b>${d14("clips")}</b><span>Clipes feitos</span></div><div class="kpi"><b>${d14("posted")}</b><span>Postados</span></div>
@@ -2855,6 +3462,7 @@ function drawOverview() {
         ${barChart(o.daily || [])}</div>
       ${aiCard()}
     </div>
+    <div id="vchart-home"></div>
     ${steps.length ? `<div class="card"><div class="card-head"><div><h2>Próximos passos</h2><p class="sub">Termine de configurar sua conta</p></div></div>
       <div class="steps across">${steps.map((x, i) => `<button class="step" data-act="step" data-to="${esc(x[2])}"><span class="n">${i + 1}</span><span><b>${esc(x[0])}</b><span class="d">${esc(x[1])}</span></span>${ic("arrowr")}</button>`).join("")}</div></div>` : ""}
     <div class="card"><div class="card-head"><div><h2>Criadores</h2><p class="sub">Status e resultados de cada criador</p></div></div>
@@ -2877,6 +3485,475 @@ function drawOverview() {
         <span class="ov-cnt">${totalUnits} ${f.group ? "clipe(s)" : "item(ns)"}</span>
       </div>${totalUnits ? rowsHtml + (totalUnits > totalShownUnits ? `<div class="ov-foot"><span>Mostrando ${totalShownUnits} de ${totalUnits}</span><button class="btn sm" data-act="ovmore">Mostrar mais</button></div>` : "") : `<p class="help">Nenhum item encontrado com os filtros atuais.</p>`}`
       : `<p class="help">Nada na fila ou postado ainda.</p>`}</div>`);
+  renderViewsCard("home");
+  ensureViewsChart("home");
+}
+
+/* ============================================================ posting calendar & pacing simulator */
+const CAL_STATE = {month: "", platform: "all", creator: "", selectedDay: "", data: null, dayData: null, sim: null, simCfg: null};
+const CAL_MONTH_NAMES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
+function calShiftMonth(ym, delta) {
+  const [y, m] = (ym || "").split("-").map(Number);
+  if (!y || !m) return "";
+  const dt = new Date(y, m - 1 + delta, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+}
+function calFmtBr(d) {
+  return d && d.length === 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : "–";
+}
+function calRiskPill(risk) {
+  if (risk === "high") return `<span class="pill bad">Risco alto de hype</span>`;
+  if (risk === "warn") return `<span class="pill warn">Atenção ao hype</span>`;
+  if (risk === "ok") return `<span class="pill ok">Saudável</span>`;
+  return `<span class="pill">Sem fila</span>`;
+}
+async function loadCalendar() {
+  const q = new URLSearchParams();
+  if (CAL_STATE.month) q.set("month", CAL_STATE.month);
+  if (CAL_STATE.platform && CAL_STATE.platform !== "all") q.set("platform", CAL_STATE.platform);
+  if (CAL_STATE.creator) q.set("creator", CAL_STATE.creator);
+  try {
+    CAL_STATE.data = await api("/api/calendar?" + q.toString());
+  } catch (err) {
+    return toast("Falha ao carregar calendário: " + err.message, "bad");
+  }
+  CAL_STATE.month = CAL_STATE.data.month;
+  if (!CAL_STATE.selectedDay || CAL_STATE.selectedDay.slice(0, 7) !== CAL_STATE.month) {
+    CAL_STATE.selectedDay = CAL_STATE.data.today.slice(0, 7) === CAL_STATE.month
+      ? CAL_STATE.data.today
+      : (Object.keys(CAL_STATE.data.days || {}).sort()[0] || `${CAL_STATE.month}-01`);
+  }
+  if (!CAL_STATE.simCfg) {
+    CAL_STATE.simCfg = {...CAL_STATE.data.queue_cfg};
+  }
+  drawCalendar();
+  await Promise.all([loadCalendarDay(CAL_STATE.selectedDay), runCalSimulate(CAL_STATE.simCfg)]);
+}
+async function loadCalendarDay(dayStr) {
+  if (!dayStr) return;
+  CAL_STATE.selectedDay = dayStr;
+  const q = new URLSearchParams({date: dayStr});
+  if (CAL_STATE.platform && CAL_STATE.platform !== "all") q.set("platform", CAL_STATE.platform);
+  if (CAL_STATE.creator) q.set("creator", CAL_STATE.creator);
+  try {
+    CAL_STATE.dayData = await api("/api/calendar/day?" + q.toString());
+  } catch {
+    CAL_STATE.dayData = {date: dayStr, count: 0, items: []};
+  }
+  drawCalendarDayPanel();
+}
+async function runCalSimulate(patch) {
+  try {
+    CAL_STATE.sim = await send("/api/calendar/simulate", patch || {});
+    CAL_STATE.simCfg = {...CAL_STATE.sim.simulated_cfg};
+    drawCalSimResult();
+  } catch (err) {
+    toast("Falha ao simular ritmo: " + err.message, "bad");
+  }
+}
+function drawCalendar() {
+  const box = $("#calview"), data = CAL_STATE.data;
+  if (!box || !data) return;
+  const rw = data.runway || {};
+  const rwCards = ["yt_shorts", "ig_reels", "tiktok", "yt_long"].map(k => {
+    const b = rw[k]; if (!b) return "";
+    return `<div class="rw-card ${esc(b.hype_risk)}">
+      <div class="rw-top"><b>${esc(b.label)}</b>${calRiskPill(b.hype_risk)}</div>
+      <div class="rw-big">${b.queued_total} <span class="sub" style="font-size:13px;font-weight:500">na fila</span></div>
+      <div class="rw-meta">
+        <div>Cobertura: <b>${b.days_remaining} dia(s)</b> (até <b>${calFmtBr(b.last_day)}</b>)</div>
+        <div>Ritmo: <b>${b.effective_daily_cap}/dia</b> · intervalo <b>${b.effective_gap_min} min</b></div>
+        <div>Idade ao postar: média <b>${b.avg_age_days}d</b> · máx <b>${b.max_age_days}d</b></div>
+        ${b.paused ? `<div style="color:var(--bad);font-weight:600">Plataforma pausada (datas congeladas)</div>` : ""}
+        ${b.overdue ? `<div style="color:var(--warn);font-weight:600">${b.overdue} item(ns) aguardando janela</div>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+
+  const monthLabel = `${CAL_MONTH_NAMES[(data.month_num || 1) - 1] || ""} ${data.year}`;
+  const cells = [];
+  for (let i = 0; i < (data.first_weekday_sun || 0); i++) {
+    cells.push(`<div class="cal-cell empty" aria-hidden="true"></div>`);
+  }
+  for (let d = 1; d <= (data.days_in_month || 30); d++) {
+    const dStr = `${data.month}-${String(d).padStart(2, "0")}`;
+    const c = data.days?.[dStr];
+    const isToday = dStr === data.today;
+    const isSel = dStr === CAL_STATE.selectedDay;
+    const isPast = dStr < data.today;
+    const tags = [];
+    if (c?.yt_shorts) tags.push(`<span class="cal-tag sh" title="${c.yt_shorts} YouTube Shorts">SH ${c.yt_shorts}</span>`);
+    if (c?.yt_long) tags.push(`<span class="cal-tag lg" title="${c.yt_long} YouTube Longos">LG ${c.yt_long}</span>`);
+    if (c?.ig_reels) tags.push(`<span class="cal-tag ig" title="${c.ig_reels} Instagram Reels">IG ${c.ig_reels}</span>`);
+    if (c?.tiktok) tags.push(`<span class="cal-tag tt" title="${c.tiktok} TikTok">TT ${c.tiktok}</span>`);
+    if (c?.failed) tags.push(`<span class="cal-tag end" title="${c.failed} falha(s)">!${c.failed}</span>`);
+    if (c?.last_day_for?.length) tags.push(`<span class="cal-tag end" title="Último dia com conteúdo agendado">Fim</span>`);
+    cells.push(`<button type="button" class="cal-cell ${isToday ? "today" : ""} ${isSel ? "sel" : ""} ${isPast ? "past" : ""}" data-act="calday" data-d="${dStr}">
+      <div class="cal-dnum"><span>${d}${isToday ? " · Hoje" : ""}</span>${c?.total ? `<span class="cal-tot">${c.total}</span>` : ""}</div>
+      <div class="cal-tags">${tags.join("")}</div>
+    </button>`);
+  }
+
+  const lastMonthWithPosts = (data.months_with_posts || []).slice(-1)[0] || data.month;
+  const sc = CAL_STATE.simCfg || data.queue_cfg || {};
+  const pausedBanner = data.paused
+    ? `<div class="sim-warn bad" style="margin:0 0 14px"><b>Postagens pausadas globalmente.</b> As datas abaixo ficam congeladas até retomar a fila.</div>`
+    : (data.paused_platforms?.length
+      ? `<div class="sim-warn warn" style="margin:0 0 14px"><b>Plataformas pausadas:</b> ${data.paused_platforms.map(p => PLAT_LABEL[p] || p).join(", ")}.</div>`
+      : "");
+
+  box.innerHTML = `${pausedBanner}
+    <div class="rw-grid">${rwCards}</div>
+    <div class="cal-split">
+      <div class="card" style="margin-bottom:0">
+        <div class="cal-head">
+          <div class="cal-nav">
+            <button class="btn sm" type="button" data-act="calprev" aria-label="Mês anterior">&lsaquo;</button>
+            <h2>${esc(monthLabel)}</h2>
+            <button class="btn sm" type="button" data-act="calnext" aria-label="Próximo mês">&rsaquo;</button>
+            <button class="btn sm ghost" type="button" data-act="caltoday">Hoje</button>
+            ${lastMonthWithPosts !== data.month ? `<button class="btn sm ghost" type="button" data-act="caljump" data-m="${esc(lastMonthWithPosts)}" title="Ir para o último mês com conteúdo">Último mês (${esc(lastMonthWithPosts)})</button>` : ""}
+          </div>
+          <div class="cal-filters">
+            <select data-calf="platform" aria-label="Filtrar plataforma">
+              <option value="all"${CAL_STATE.platform === "all" ? " selected" : ""}>Todas plataformas</option>
+              <option value="youtube"${CAL_STATE.platform === "youtube" ? " selected" : ""}>YouTube</option>
+              <option value="instagram"${CAL_STATE.platform === "instagram" ? " selected" : ""}>Instagram</option>
+              <option value="tiktok"${CAL_STATE.platform === "tiktok" ? " selected" : ""}>TikTok</option>
+            </select>
+            <select data-calf="creator" aria-label="Filtrar criador">
+              <option value="">Todos criadores</option>
+              ${(data.creators || []).map(c => `<option value="${esc(c.id)}"${CAL_STATE.creator === c.id ? " selected" : ""}>${esc(c.name)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="cal-dow"><span>Dom</span><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span></div>
+        <div class="cal-grid">${cells.join("")}</div>
+      </div>
+      <div class="card" style="margin-bottom:0" id="caldaybox"><div class="sub">Carregando dia…</div></div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="card-head">
+        <div><h2>Simulador de Aceleração &amp; Controle de Hype</h2><p class="sub">Teste presets ou valores livres sem alterar sua fila antes de clicar em Aplicar. Calcula dias economizados e verifica limites seguros de cada plataforma.</p></div>
+        <div class="ov-acts">
+          <button class="btn sm" type="button" data-act="calsimpreset" data-m="normal">Normal (7/dia)</button>
+          <button class="btn sm" type="button" data-act="calsimpreset" data-m="weekend">Weekend (10/dia)</button>
+          <button class="btn sm primary" type="button" data-act="calsimpreset" data-m="turbo">Turbo (14/dia)</button>
+        </div>
+      </div>
+      <div class="sim-grid" id="calsimform">
+        <label class="f">Curtos por dia (0=período)<input type="number" min="0" max="30" data-csim="short_daily_cap" value="${Number(sc.short_daily_cap || 0)}"></label>
+        <label class="f">Intervalo curtos (min)<input type="number" min="15" max="360" data-csim="short_gap_min" value="${Number(sc.short_gap_min || 55)}"></label>
+        <label class="f">Longos YT por dia<input type="number" min="0" max="12" data-csim="long_daily_cap" value="${Number(sc.long_daily_cap ?? 2)}"></label>
+        <label class="f">Intervalo longos (min)<input type="number" min="45" max="720" data-csim="long_gap_min" value="${Number(sc.long_gap_min || 150)}"></label>
+      </div>
+      <label class="sw" style="margin:6px 0 12px"><input type="checkbox" data-csim="hype_first" ${sc.hype_first ? "checked" : ""}><span>Priorizar clipes recentes (Modo Hype)<small>Quando ativo, clipes recém-gravados entram na frente do backlog antigo ao rebalancear (séries continuam na ordem 1..N).</small></span></label>
+      <div id="calsimres"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn primary" type="button" data-act="calsimapply">${ic("bolt")}Aplicar ritmo e rebalancear fila</button>
+      </div>
+    </div>`;
+  drawCalendarDayPanel();
+  drawCalSimResult();
+}
+function drawCalendarDayPanel() {
+  const box = $("#caldaybox");
+  if (!box) return;
+  const dd = CAL_STATE.dayData;
+  if (!dd) { box.innerHTML = `<div class="sub">Selecione um dia no calendário.</div>`; return; }
+  const items = dd.items || [];
+  const rows = items.map(p => {
+    const stPill = p.status === "posted" ? `<span class="pill ok">Postado</span>`
+      : p.status === "failed" ? `<span class="pill bad">Falhou</span>`
+      : p.status === "posting" ? `<span class="pill warn">Postando</span>`
+      : `<span class="pill">Agendado</span>`;
+    const agePill = p.age_days_at_post > 10
+      ? `<span class="pill bad" title="Tempo entre corte e publicação">Idade: ${p.age_days_at_post}d</span>`
+      : p.age_days_at_post > 4
+        ? `<span class="pill warn">Idade: ${p.age_days_at_post}d</span>`
+        : `<span class="pill ok">Idade: ${p.age_days_at_post}d</span>`;
+    const bkLbl = p.bucket === "yt_long" ? "YT Longo" : p.bucket === "yt_shorts" ? "YT Short" : p.bucket === "ig_reels" ? "IG Reel" : "TikTok";
+    return `<div class="cal-item">
+      <div class="cal-item-top">
+        <span><b>${esc(p.time)}</b> · <span class="pill">${esc(bkLbl)}</span> ${stPill} ${agePill}${p.boosted ? ` <span class="pill brand">Hoje</span>` : ""}${p.part_index ? ` <span class="pill">Pt.${p.part_index}</span>` : ""}</span>
+        <span class="sub">${esc(p.creator_name)}</span>
+      </div>
+      <div class="cal-item-title">${p.url ? `<a class="lnk" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)}</div>
+      ${p.error ? `<div class="err" style="margin:0">${esc(p.error)}</div>` : ""}
+      <div class="cal-item-acts">
+        ${p.can_expedite ? `<button class="btn sm primary" type="button" data-act="calexpedite" data-id="${esc(p.id)}" title="Antecipar este clipe para hoje (furar fila de hype)">${ic("bolt")}Postar hoje</button>` : ""}
+        ${p.status === "scheduled" ? `<button class="btn sm" type="button" data-act="pcancel" data-id="${esc(p.id)}">Cancelar</button>` : ""}
+        ${p.status === "failed" ? `<button class="btn sm" type="button" data-act="pretry" data-id="${esc(p.id)}">Tentar novamente</button>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+  box.innerHTML = `<div class="card-head" style="margin-bottom:10px">
+      <div><h2>${calFmtBr(dd.date)}${dd.date === dd.today ? " · Hoje" : ""}</h2><p class="sub">${items.length} postagem(ns) neste dia</p></div>
+    </div>
+    ${items.length ? `<div class="cal-day-list">${rows}</div>` : `<p class="help">Nenhuma postagem agendada ou publicada nesta data com os filtros atuais.</p>`}`;
+}
+function drawCalSimResult() {
+  const box = $("#calsimres"), sim = CAL_STATE.sim;
+  if (!box || !sim) return;
+  const rows = ["yt_shorts", "ig_reels", "tiktok", "yt_long"].map(k => {
+    const b = sim.buckets?.[k]; if (!b) return "";
+    const diff = b.days_saved;
+    const diffTxt = diff > 0 ? `<span class="pill ok">-${diff} dia(s)</span>` : diff < 0 ? `<span class="pill warn">+${Math.abs(diff)} dia(s)</span>` : `<span class="pill">Igual</span>`;
+    return `<tr>
+      <td><b>${esc(b.label)}</b> <span class="sub">(${b.queued_total})</span></td>
+      <td>${b.current_rate}/dia · ${b.current_gap_min}m</td>
+      <td><b>${b.sim_rate}/dia · ${b.sim_gap_min}m</b></td>
+      <td>${calFmtBr(b.current_last_day)} <span class="sub">(${b.current_days}d)</span></td>
+      <td><b>${calFmtBr(b.sim_last_day)}</b> <span class="sub">(${b.sim_days}d)</span></td>
+      <td>${diffTxt} ${calRiskPill(b.sim_hype_risk)}</td>
+    </tr>`;
+  }).join("");
+  const warns = (sim.warnings || []).map(w => `<div class="sim-warn ${esc(w.level)}">${esc(w.text)}</div>`).join("");
+  box.innerHTML = `<div class="scroll"><table class="stack">
+    <tr><th>Plataforma</th><th>Ritmo atual</th><th>Simulado</th><th>Fim atual</th><th>Novo fim</th><th>Ganho / Hype</th></tr>
+    ${rows}
+  </table></div>${warns}`;
+}
+function readCalSimInputs() {
+  const patch = {};
+  $$("#calsimform [data-csim]").forEach(i => { patch[i.dataset.csim] = Number(i.value || 0); });
+  const hf = $('[data-csim="hype_first"]');
+  if (hf) patch.hype_first = !!hf.checked;
+  if (patch.short_gap_min >= 10 || patch.short_daily_cap > 0 || patch.long_daily_cap > 2) patch.strict_floor = false;
+  return patch;
+}
+
+/* ============================================================ daily reports */
+const REP_STATE = {list: null, day: "", report: null, filter: "all", busy: false};
+async function loadReports(keepDay) {
+  const box = $("#repview");
+  if (box && !REP_STATE.list) box.innerHTML = `<div class="card"><p class="sub">Carregando relatórios diários…</p></div>`;
+  try {
+    REP_STATE.list = await api("/api/reports?limit=35");
+  } catch (e) {
+    if (box) box.innerHTML = `<div class="card"><p class="sub">Erro ao carregar relatórios: ${esc(e.message || e)}</p></div>`;
+    return;
+  }
+  const target = (keepDay && REP_STATE.day) ? REP_STATE.day : (REP_STATE.list?.today || REP_STATE.list?.days?.[0]?.day || "");
+  if (target) await loadReportDay(target);
+  else drawReports();
+}
+async function loadReportDay(dayStr, refresh) {
+  if (!dayStr) return;
+  REP_STATE.day = dayStr;
+  try {
+    REP_STATE.report = await api(`/api/reports/${encodeURIComponent(dayStr)}${refresh ? "?refresh=1" : ""}`);
+  } catch (e) {
+    toast("Não foi possível carregar o relatório: " + (e.message || e), "bad");
+  }
+  drawReports();
+}
+function repFmtDay(d) {
+  if (!d) return "—";
+  try { return new Date(d + "T12:00").toLocaleDateString("pt-BR", {weekday:"short", day:"2-digit", month:"short"}); } catch { return d; }
+}
+function drawReports() {
+  const box = $("#repview");
+  if (!box) return;
+  const lst = REP_STATE.list, rep = REP_STATE.report;
+  if (!lst) { box.innerHTML = `<div class="card"><p class="sub">Carregando relatórios…</p></div>`; return; }
+
+  const histHtml = (lst.days || []).map(d => {
+    const on = d.day === REP_STATE.day;
+    const tag = d.is_today ? `<span class="pill brand">Hoje</span>`
+      : d.closed ? `<span class="pill ok">Fechado</span>`
+      : d.saved ? `<span class="pill">Salvo</span>` : `<span class="pill">Log</span>`;
+    return `<button type="button" class="rep-daybtn ${on ? "on" : ""}" data-act="repday" data-d="${esc(d.day)}">
+      <div class="rd-top"><span>${esc(repFmtDay(d.day))}</span>${tag}</div>
+      <div class="rd-sub">
+        <span><b>${d.posted}</b> pub</span>
+        ${d.scheduled ? `<span>${d.scheduled} ag</span>` : ""}
+        ${d.failed ? `<span style="color:var(--bad)">${d.failed} falha</span>` : ""}
+        ${d.views ? `<span>${Number(d.views).toLocaleString("pt-BR")} views</span>` : ""}
+      </div>
+    </button>`;
+  }).join("");
+
+  if (!rep) {
+    box.innerHTML = `<div class="rep-shell"><div class="card"><div class="card-head"><div><h2>Histórico</h2><p class="sub">Fechamento automático às ${esc(lst.close_time || "23:30")}</p></div></div><div class="rep-hist">${histHtml}</div></div><div class="card"><p class="sub">Selecione uma data.</p></div></div>`;
+    return;
+  }
+
+  const k = rep.kpis || {}, bp = k.by_platform || {}, ex = rep.executive || {};
+  const viewsDiff = k.views_7d_avg > 0 ? Math.round(((k.views_today - k.views_7d_avg) / k.views_7d_avg) * 100) : null;
+  const viewsSub = k.views_7d_avg > 0
+    ? `Média 7d: ${Number(k.views_7d_avg).toLocaleString("pt-BR")} (${viewsDiff >= 0 ? "+" : ""}${viewsDiff}%)`
+    : "Views registradas no dia";
+
+  const adhHtml = (rep.adherence || []).map(a => `<div class="rep-adh-i ${esc(a.status)}">
+    <div class="row" style="justify-content:space-between;gap:6px">
+      <b>${esc(a.label)}</b>
+      <span class="pill ${a.status === "ok" ? "ok" : a.status === "warn" ? "warn" : "bad"}">${a.status === "ok" ? "OK" : a.status === "warn" ? "Atenção" : "Alerta"}</span>
+    </div>
+    <span>${esc(a.detail)}</span>
+  </div>`).join("");
+
+  const platCards = ["tiktok", "instagram", "youtube_shorts", "youtube_long"].map(pk => {
+    const r = bp[pk] || {label: pk, posted: 0, scheduled: 0, failed: 0, views: 0};
+    return `<div class="rep-plat">
+      <b>${esc(r.label)}</b>
+      <div class="rp-num">${r.posted} <small style="font-weight:500">pub</small></div>
+      <small>${r.scheduled} restante(s)${r.failed ? ` · <span style="color:var(--bad)">${r.failed} falha(s)</span>` : ""}${r.views ? ` · ${Number(r.views).toLocaleString("pt-BR")} views` : ""}</small>
+    </div>`;
+  }).join("");
+
+  const flt = REP_STATE.filter || "all";
+  const allPosts = rep.posts || [];
+  const filteredPosts = allPosts.filter(p => {
+    if (flt === "failed") return p.status === "failed";
+    if (flt === "tiktok") return p.platform === "tiktok";
+    if (flt === "instagram") return p.platform === "instagram";
+    if (flt === "youtube") return p.platform === "youtube";
+    return true;
+  });
+  const platName = p => p === "youtube" ? "YouTube" : p === "instagram" ? "Instagram" : p === "tiktok" ? "TikTok" : p;
+  const postsRows = filteredPosts.map(p => {
+    const stPill = p.status === "posted" ? `<span class="pill ok">Publicado</span>`
+      : p.status === "failed" ? `<span class="pill bad">Falhou</span>`
+      : `<span class="pill">Agendado</span>`;
+    const typeTag = p.format === "16:9" ? `<span class="pill brand">Longo 16:9</span>`
+      : p.is_series ? `<span class="pill ok">Série${p.part_index ? ` P${p.part_index}${p.series_total ? "/" + p.series_total : ""}` : ""}</span>`
+      : `<span class="pill">Avulso</span>`;
+    const linkBtn = p.url ? `<a class="lnk" href="${esc(p.url)}" target="_blank" rel="noopener">Abrir</a>` : "";
+    const metaExtra = p.status === "failed" && p.error
+      ? `<div class="sub" style="color:var(--bad);margin-top:2px">${esc(p.error)}</div>`
+      : p.yt_warning ? `<div class="sub" style="color:var(--warn);margin-top:2px">${esc(p.yt_warning)}</div>` : "";
+    return `<tr>
+      <td><b>${esc(p.time)}</b></td>
+      <td>${esc(platName(p.platform))}</td>
+      <td>${typeTag}</td>
+      <td><b>${esc(p.title)}</b><div class="sub">${esc(p.creator_name)} · ${p.duration ? Math.round(p.duration) + "s" : "—"}</div>${metaExtra}</td>
+      <td>${stPill}</td>
+      <td>${p.views ? Number(p.views).toLocaleString("pt-BR") : "—"}</td>
+      <td>${linkBtn}</td>
+    </tr>`;
+  }).join("");
+
+  const scriptsHtml = (rep.scripts || []).length ? (rep.scripts || []).map(s => {
+    const eps = (s.episodes || []).map(ep => `<li>
+      <span><b>P${ep.part_index}${ep.series_total ? "/" + ep.series_total : ""}</b> · ${esc(ep.title)}${ep.hook ? ` <span class="sub">[${esc(ep.hook)}]</span>` : ""}</span>
+      <span class="sub">${Math.round(ep.duration || 0)}s · ${ep.status === "done" ? "Pronto" : esc(ep.status)}</span>
+    </li>`).join("");
+    return `<div class="rep-script">
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div>
+          <b>${esc(s.parent_title)}</b>
+          <div class="sub">${esc(s.creator_name)} · ${s.episodes_count} episódios (${Math.round(s.min_dur)}–${Math.round(s.max_dur)}s)${s.replaced_legacy ? ` · substituiu ${s.replaced_legacy} micro-clipe(s)` : ""}</div>
+        </div>
+        <div class="row" style="gap:6px">
+          <span class="pill ${s.ig_safe ? "ok" : "warn"}">${s.ig_safe ? "IG ≤ 90s OK" : "Acima 90s"}</span>
+          <span class="pill">${esc(s.created_time)}</span>
+        </div>
+      </div>
+      <details><summary>Ver roteiro dos ${s.episodes_count} episódios (títulos e ganchos)</summary><ul class="rep-ep-list">${eps}</ul></details>
+    </div>`;
+  }).join("") : `<p class="help">Nenhuma série linear ou roteiro novo foi gerado nesta data.</p>`;
+
+  const livesHtml = (rep.lives || []).length ? `<div class="scroll"><table class="stack">
+    <tr><th>Hora</th><th>Tipo</th><th>Criador / Título</th><th>Duração</th><th>Produção</th><th>Status</th></tr>
+    ${(rep.lives || []).map(lv => `<tr>
+      <td><b>${esc(lv.time)}</b></td>
+      <td><span class="pill ${lv.kind === "live" ? "brand" : ""}">${lv.kind === "live" ? "Live" : "VOD"}</span></td>
+      <td><b>${esc(lv.creator_name)}</b><div class="sub">${esc(lv.title)}${lv.off_topic ? " · (Fora do jogo)" : ""}</div></td>
+      <td>${lv.duration_min} min</td>
+      <td>${lv.long_clips} longo(s) · ${lv.series_clips} série(s)${lv.short_clips ? ` · ${lv.short_clips} avulso(s)` : ""}</td>
+      <td><span class="pill ${lv.status === "error" ? "bad" : lv.status === "live" ? "brand" : "ok"}">${esc(lv.status === "live" ? "Ao vivo" : lv.status === "done" ? "Concluído" : lv.status)}</span></td>
+    </tr>`).join("")}
+  </table></div>` : `<p class="help">Nenhuma live gravada ou VOD processado nesta data.</p>`;
+
+  const aiRows = (rep.ai_usage?.by_purpose || []).map(r => [r.purpose, r.tokens, r.calls]);
+  const ch = lst.channels || {};
+  const chanPills = `<div class="rep-chans">
+    <span class="pill ${ch.telegram ? "ok" : ""}">Telegram: ${ch.telegram ? "Ativo" : "Não configurado"}</span>
+    <span class="pill ${ch.discord ? "ok" : ""}">Discord: ${ch.discord ? "Ativo" : "Não configurado"}</span>
+    <span class="pill">WhatsApp: Copiar pronto (envio auto em breve)</span>
+    <span class="pill">E-mail: Template HTML pronto (SMTP futuro)</span>
+  </div>`;
+
+  const evHtml = (rep.events || []).length ? `<div class="cal-day-list" style="max-height:240px">${(rep.events || []).slice(0, 15).map(ev =>
+    `<div class="cal-item"><div class="cal-item-top"><b>${esc(ev.time)} · ${esc(ev.creator_name)}</b></div><div class="sub">${esc(ev.msg)}</div></div>`
+  ).join("")}</div>` : `<p class="help">Nenhum evento operacional relevante registrado nesta data.</p>`;
+
+  box.innerHTML = `<div class="rep-shell">
+    <div class="card">
+      <div class="card-head"><div><h2>Dias</h2><p class="sub">Fechamento auto: ${esc(lst.close_time || "23:30")}</p></div></div>
+      <div class="rep-hist">${histHtml}</div>
+    </div>
+    <div class="rep-main">
+      <div class="card">
+        <div class="card-head" style="margin-bottom:12px">
+          <div>
+            <h2>Relatório · ${esc(repFmtDay(rep.day))}${rep.is_today ? " (Ao vivo)" : ""}</h2>
+            <p class="sub">${ex.source === "ai" ? `Síntese gerada por IA (${esc(ex.model || "automática")})` : "Síntese instantânea por métricas reais"}${rep.closed ? " · Fechado e salvo" : ""}</p>
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn sm primary" data-act="repgen" data-d="${esc(rep.day)}" ${REP_STATE.busy ? "disabled" : ""}>${ic("bolt")}${REP_STATE.busy ? "Gerando…" : "Gerar síntese IA"}</button>
+            <button type="button" class="btn sm" data-act="repcopy" data-d="${esc(rep.day)}">${ic("copy")}Copiar WhatsApp</button>
+            <button type="button" class="btn sm" data-act="repdeliver" data-d="${esc(rep.day)}">${ic("send")}Enviar canais</button>
+          </div>
+        </div>
+        <div class="rep-exec">
+          <h3>${esc(ex.headline || `Resumo operacional de ${rep.day}`)}</h3>
+          <ul class="rep-bullets">${(ex.bullets || []).map(b => `<li>${esc(b)}</li>`).join("")}</ul>
+        </div>
+        <div class="tiles five" style="margin-top:12px">
+          <div class="tile"><i>${ic("check")}</i><b>${k.posted_total || 0}</b><span>Publicados (${k.scheduled_remaining || 0} rest.)</span></div>
+          <div class="tile"><i>${ic("bolt")}</i><b>${k.success_rate_pct ?? 100}%</b><span>Taxa entrega (${k.failed_total || 0} falhas)</span></div>
+          <div class="tile"><i>${ic("chart")}</i><b>${Number(k.views_today || 0).toLocaleString("pt-BR")}</b><span>${esc(viewsSub)}</span></div>
+          <div class="tile"><i>${ic("film")}</i><b>${k.series_share_pct ?? 100}%</b><span>Série Linear (${k.episodes_created_count || 0} eps hoje)</span></div>
+          <div class="tile"><i>${ic("clock")}</i><b>${k.lives_count || 0}</b><span>Lives (${k.lives_minutes || 0}m) · ${k.ai_calls || 0} IA</span></div>
+        </div>
+        <div class="rep-adh" style="margin-top:12px">${adhHtml}</div>
+        <div class="rep-platgrid" style="margin-top:12px">${platCards}</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head" style="margin-bottom:10px">
+          <div><h2>Vídeos Postados e Grade do Dia</h2><p class="sub">${allPosts.length} registro(s) nesta data</p></div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            ${[["all","Todos"],["tiktok","TikTok"],["instagram","Instagram"],["youtube","YouTube"],["failed","Falhas"]].map(([fk, fl]) =>
+              `<button type="button" class="btn sm ${flt === fk ? "primary" : ""}" data-act="repfilter" data-f="${fk}">${fl}</button>`).join("")}
+          </div>
+        </div>
+        ${filteredPosts.length ? `<div class="scroll"><table class="stack">
+          <tr><th>Hora</th><th>Rede</th><th>Tipo</th><th>Vídeo</th><th>Status</th><th>Views</th><th></th></tr>
+          ${postsRows}
+        </table></div>` : `<p class="help">Nenhum vídeo encontrado com este filtro nesta data.</p>`}
+      </div>
+
+      <div class="card">
+        <div class="card-head" style="margin-bottom:10px">
+          <div><h2>Roteiros & Séries Lineares Produzidas</h2><p class="sub">Capítulos de 10–20 min transformados em episódios contíguos de 65–88s</p></div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px">${scriptsHtml}</div>
+      </div>
+
+      <div class="split">
+        <div class="card">
+          <div class="card-head" style="margin-bottom:10px"><div><h2>Lives Monitoradas & Vídeos</h2><p class="sub">Gravações e processamentos iniciados nesta data</p></div></div>
+          ${livesHtml}
+        </div>
+        <div class="card">
+          <div class="card-head" style="margin-bottom:10px"><div><h2>Consumo de IA & Eventos</h2><p class="sub">${k.ai_calls || 0} chamada(s) · ${fmtK(k.ai_tokens || 0)} tokens no dia</p></div></div>
+          ${hbars(aiRows)}
+          <div style="margin-top:14px"><h3 style="margin:0 0 8px;font-size:13.5px">Eventos operacionais</h3>${evHtml}</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head" style="margin-bottom:8px">
+          <div><h2>Entrega Automática (Multicanal)</h2><p class="sub">Fechamento automático todo dia às ${esc(lst.close_time || "23:30")} · Configure Telegram/Discord em Configurações → Aplicativos</p></div>
+          <button type="button" class="btn sm" data-act="go" data-v="settings" data-tab="apps">${ic("cog")}Configurar canais</button>
+        </div>
+        ${chanPills}
+      </div>
+    </div>
+  </div>`;
 }
 
 /* ============================================================ AI usage */
@@ -3107,7 +4184,9 @@ async function drawSettings() {
             </div>
           </div>
           <div id="ai_prog_all" style="margin-top:14px"></div>
-          <div class="row" style="margin-top:16px"><button class="btn primary" data-act="aisave">Save and test all</button>${k.ready ? `<button class="btn" type="button" data-act="aitest" data-scope="all">Test all saved</button>` : ""}</div></section>`;
+          <div class="row" style="margin-top:16px"><button class="btn primary" data-act="aisave">Save and test all</button>${k.ready ? `<button class="btn" type="button" data-act="aitest" data-scope="all">Test all saved</button>` : ""}</div></section>
+          <section class="set-sec"><h2>Assistente de Voz</h2><p class="help">Ative ou desative o assistente de voz no painel. Quando desativado, os botões de voz ficam ocultos e nenhuma sessão de voz é iniciada.</p>
+          <label class="sw"><input type="checkbox" data-act="voiceon" ${voiceUiOn() ? "checked" : ""}><span>Ativar Assistente de Voz<small>${voiceUiOn() ? "Ativo no painel (botão flutuante e microfone no topo visíveis)." : "Desativado manualmente (oculto do painel até você reativar)."}</small></span></label></section>`;
       aiHints();
     }
     if (tab === "profile") {
@@ -3136,7 +4215,9 @@ async function drawSettings() {
         ${renderCoverCard("", "Capa Padrão Global (Reels, TikTok & Shorts)", "Envie uma arte pronta ou peça para a IA criar uma capa de alta retenção no estilo do seu perfil.")}</section>
         <section class="set-sec"><h2>Aparência &amp; Acesso Mobile</h2><p class="help">Alterne entre Modo Escuro e Modo Claro (Apple Liquid Glass) ou gere o QR Code para controlar pelo celular via Túnel HTTPS.</p>
         <div class="row"><button class="btn" type="button" data-act="theme">${isLight() ? ic("moon") + "Ativar Modo Escuro" : ic("sun") + "Ativar Modo Claro"}</button>
-        <button class="btn primary" type="button" data-act="remote" data-m="auto">${ic("qr")}Abrir QR Code de Acesso Remoto</button></div></section>`;
+        <button class="btn primary" type="button" data-act="remote" data-m="auto">${ic("qr")}Abrir QR Code de Acesso Remoto</button></div></section>
+        <section class="set-sec"><h2>Assistente de Voz</h2><p class="help">Desative para ocultar o botão e pausar completamente o assistente de voz no painel.</p>
+        <label class="sw"><input type="checkbox" data-act="voiceon" ${voiceUiOn() ? "checked" : ""}><span>Ativar Assistente de Voz<small>${voiceUiOn() ? "Ativo no painel." : "Desativado manualmente."}</small></span></label></section>`;
     }
     if (tab === "storage") {
       const admin = !!me?.is_admin;
@@ -3145,8 +4226,13 @@ async function drawSettings() {
       let localSec = "";
       if (admin) {
         const s = S.stor = await api("/api/storage");
+        const deskAuto = await api("/api/desktop/autostart").catch(() => ({supported: false, enabled: false}));
         const usedPct = s.total_gb ? Math.min(100, Math.max(1, 100 * (s.total_gb - s.free_gb) / s.total_gb)) : 0;
-        localSec = `<section class="set-sec"><h2>Storage</h2><p class="help">Everything VICE CUT AI keeps is in one folder: your videos, clips, recordings, creators and settings. You can open it, back it up, or move it to a drive with more room.</p>
+        localSec = `<section class="set-sec"><h2>Aplicativo Desktop &amp; Setup Inicial</h2><p class="help">Configure a inicialização automática com o Windows, reabra o passo a passo guiado para chaves de API ou copie um relatório seguro de diagnóstico.</p>
+          ${deskAuto.supported ? `<label class="sw" style="margin-bottom:14px"><input type="checkbox" data-act="deskautostart" ${deskAuto.enabled ? "checked" : ""}><span>Iniciar o ViceCut automaticamente junto com o Windows<small>${deskAuto.enabled ? "Ativo: o servidor inicia na bandeja do sistema ao ligar o PC." : "Desativado: você abre o ViceCut manualmente quando quiser."}</small></span></label>` : ""}
+          <div class="row"><button class="btn primary" type="button" data-act="opensetup">${ic("bolt")}Abrir Assistente de Setup</button>
+          <button class="btn" type="button" data-act="deskdiag">${ic("copy")}Copiar relatório de diagnóstico</button></div></section>
+        <section class="set-sec"><h2>Storage</h2><p class="help">Everything VICE CUT AI keeps is in one folder: your videos, clips, recordings, creators and settings. You can open it, back it up, or move it to a drive with more room.</p>
           ${s.full ? `<div class="note" style="margin:0 0 14px">${ic("warn")}<span><b>This drive is almost full, so VICE CUT AI can't take new videos.</b> ${gb(s.free_gb)} free on ${esc(s.drive)}; it needs at least ${gb(s.min_free_gb)}. Free up space, or move the folder to another drive below.</span></div>` : ""}
           ${s.pending ? `<div class="note" style="margin:0 0 14px">${ic("clock")}<span><b>The folder changes to ${esc(s.pending)} the next time VICE CUT AI starts.</b> Close VICE CUT AI and start it again. <button class="btn sm ghost" data-act="storcancel">Undo</button></span></div>` : ""}
           <div class="stor-path"><code>${esc(s.path)}</code>${s.local ? `<button class="btn" data-act="storopen">${ic("folder")}Open folder</button>` : ""}</div>
@@ -3178,7 +4264,7 @@ async function drawSettings() {
       const gdAct = (!gd.ready
           ? (admin ? `<button class="btn sm primary" type="button" data-act="gdappsetup">${ic("cog")}Set up</button>` : `<span class="pill">Not set up on this server</span>`)
           : gd.connected
-            ? `<button class="btn sm" type="button" data-act="gddisconnect">Disconnect</button>`
+            ? ((gd.last_error ? `<a class="btn sm primary" href="/oauth/gdrive/start">Reconnect</a>` : "") + `<button class="btn sm" type="button" data-act="gddisconnect">Disconnect</button>`)
             : `<a class="btn sm primary" href="/oauth/gdrive/start">${ic("plus")}Connect Google Drive</a>`)
         + (gd.ready && admin ? `<button class="btn sm ghost" type="button" data-act="gdappsetup" title="Change this server's Google app" aria-label="Change this server's Google app">${ic("cog")}</button>` : "");
       const gdSetup = admin && S.gdSetupOpen ? `<div class="appsetup">
@@ -3206,6 +4292,7 @@ async function drawSettings() {
             <div class="apptx"><b>Google Drive</b><span>${gd.connected ? "Clips are organised in VICE CUT AI / Creator / Month folders in your Drive." : "Connect your Google account to save finished clips in Drive."}</span>
               ${gd.connected ? `<div class="row" style="margin-top:8px"><span class="pill ok">Connected</span> <b>${esc(gd.email || "Google Drive")}</b>${gd.queued ? `<span class="pill warn">${gd.queued} archiving…</span>` : ""}</div>` : ""}</div>
             <div class="appact">${gdAct}</div>${gdSetup}</div>
+          <div id="gd_live_slot"></div>
           ${gd.connected && q && q.limit_gb ? `<div class="stor-bar ${qLow ? "low" : ""}" role="img" aria-label="${Math.round(qPct)}% of Google Drive is used"><i style="width:${qPct}%"></i></div>
             <div class="stor-nums"><span>Google Drive uses <b>${gb(q.used_gb)}</b></span><span><b>${gb(q.free_gb)}</b> free of ${gb(q.limit_gb)}</span></div>` : ""}
           ${gd.connected ? `<div class="row" style="margin-top:14px;justify-content:space-between">
@@ -3215,9 +4302,12 @@ async function drawSettings() {
           <div class="ai-form" style="margin-top:20px">
             <label class="sw"><input type="checkbox" id="gd_after_post" ${gd.auto_after_post === false ? "" : "checked"}><span>Archive clips right after posting<small>Moves a clip to Google Drive as soon as all its scheduled posts finish.</small></span></label>
             <label class="f" style="max-width:340px">Archive unposted clips and remove raw videos after (days)<input id="gd_days" type="number" min="0" max="365" step="1" value="${gd.auto_days ?? 3}"><span class="hint">Set to 0 to keep unposted clips on this computer until you archive them yourself.</span></label>
-            <div class="row"><button class="btn primary" type="button" data-act="gdsave">Save Drive settings</button></div>
+            <label class="sw"><input type="checkbox" id="gd_n8n_enabled" ${gd.n8n_enabled ? "checked" : ""}><span>Exportar fila estratégica para N8N no Google Drive<small>Sobe antecipadamente .mp4 + .jpg + .json em <code>${esc(gd.n8n_root || "PeakCut_N8N")}/YYYY-MM-DD/Shorts|Longos</code> mantendo o arquivo local.</small></span></label>
+            <label class="f" style="max-width:340px">Dias à frente na fila N8N (1–14)<input id="gd_n8n_days" type="number" min="1" max="14" step="1" value="${gd.n8n_days_ahead ?? 2}"><span class="hint">Feed HTTP local para N8N: <code>${esc(location.origin)}/api/n8n/due</code>${gd.n8n_exported_count ? ` · <b>${gd.n8n_exported_count}</b> exportado(s)` : ""}</span></label>
+            <div class="row"><button class="btn primary" type="button" data-act="gdsave">Save Drive settings</button>${gd.connected ? `<button class="btn sm" type="button" data-act="gdn8nsync">${ic("cloud")}Sincronizar N8N agora</button>` : ""}</div>
           </div></section>`;
       body.innerHTML = localSec + gdSec;
+      drawDriveIndicator();
     }
     if (tab === "apps") {
       const conn = S.accounts || [];
@@ -3311,7 +4401,9 @@ function drawClipDlg(full) {
         <label class="sw"><input type="checkbox" data-f="captions" data-caption-toggle ${c.captions === false ? "" : "checked"}>Generate captions</label>
         <label class="f">Caption language<select id="e_lang" data-f="output_lang" data-caption-style ${c.captions === false ? "disabled" : ""}>${opts(langMap(), c.output_lang || j?.options?.output_lang || defLang())}</select></label>
         <div class="two"><label class="f">Caption style<select data-f="style" data-caption-style ${c.captions === false ? "disabled" : ""}>${opts(S.status.styles, c.style)}</select></label>
-          <label class="f">Layout<select data-f="layout">${opts(S.status.layouts, c.layout)}</select></label></div>
+          <label class="f">Layout<select data-f="layout">${opts(S.status.layouts, c.layout || "split_top")}</select></label></div>
+        ${!isLong ? `<div class="two"><label class="f">Proporção webcam / vídeo<select data-f="split_ratio">${opts({45:"45 / 55 (Padrão)", 50:"50 / 50", 40:"40 / 60"}, c.split_ratio ?? j?.options?.split_ratio ?? 45)}</select></label>
+          <label class="f">Sem webcam<select data-f="split_fallback">${opts({crop:"Tela cheia (sem blur)", blur:"Com blur"}, c.split_fallback || j?.options?.split_fallback || "crop")}</select></label></div>` : ""}
         <div class="two"><label class="f">Start (seconds)<input data-f="start" type="number" step="0.5" value="${c.start}"></label>
           <label class="f">End (seconds)<input data-f="end" type="number" step="0.5" value="${c.end}"></label></div>
         <h3>Post text</h3>
@@ -3339,8 +4431,34 @@ $("#clipdlg").addEventListener("close", () => { $("#clipdlg").innerHTML = ""; D.
 $("#clipdlg").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 /* ============================================================ render + polling */
+function drawDriveIndicator() {
+  const g = S.status?.gdrive || {}, tr = g.transfer;
+  const active = !!(g.uploading || (tr && tr.active) || (g.queued > 0));
+  const banner = $("#gdbanner"), inline = $("#gd_live_slot");
+  if (!active) {
+    if (banner) banner.innerHTML = "";
+    if (inline) inline.innerHTML = "";
+    return;
+  }
+  const modeLabel = tr?.mode === "n8n" ? "Google Drive · N8N" : "Google Drive · Arquivo";
+  const bucketTag = tr?.bucket ? `<span class="pill">${esc(tr.bucket)}${tr.day ? " · " + esc(tr.day.slice(5)) : ""}</span>` : "";
+  const stepTag = tr?.item_total > 1 ? `(${Math.max(1, tr.item_index || 1)}/${tr.item_total})` : (g.queued > 1 ? `(+${g.queued - 1} na fila)` : "");
+  const title = tr?.title || (g.queued ? `Enviando ${g.queued} vídeo(s) para o Google Drive…` : "Enviando para o Google Drive…");
+  const tot = Number(tr?.total_bytes || 0), sent = Number(tr?.sent_bytes || 0);
+  const pct = tot > 0 ? Math.max(2, Math.min(100, Number(tr?.pct ?? Math.round(100 * sent / tot)))) : 0;
+  const bytesTxt = tot > 0 ? `${fmtBytes(sent)} / ${fmtBytes(tot)} · <b>${pct}%</b>` : (stepTag || "Conectando…");
+  const card = (isInline) => `<div class="gd-live${isInline ? " inline" : ""}">
+    <div class="gd-live-top">
+      <div class="gd-live-l"><span class="gd-dot" aria-hidden="true"></span><span class="pill ok">${modeLabel}</span>${bucketTag}<b title="${esc(title)}">${esc(title)}</b>${stepTag ? `<span class="sub">${esc(stepTag)}</span>` : ""}</div>
+      <div class="gd-live-r"><span>${bytesTxt}</span>${isInline ? "" : `<button class="btn sm ghost" type="button" data-act="go" data-v="settings:storage">Ver Drive</button>`}</div>
+    </div>
+    <div class="gd-bar${tot > 0 ? "" : " indet"}" role="progressbar" aria-label="Progresso do envio para o Google Drive" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${tot > 0 ? pct : 34}%"></i></div>
+  </div>`;
+  if (banner) banner.innerHTML = card(false);
+  if (inline) inline.innerHTML = card(true);
+}
 function render() {
-  drawShell(); drawJobs(); drawStream(); drawSelBar();
+  drawShell(); drawDriveIndicator(); drawJobs(); drawStream(); drawSelBar();
   if (S.view === "overview") drawOverview();
   if ($("#clog")) drawLog();
   if (D.jid) drawClipDlg(false);
@@ -3380,11 +4498,12 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("focus", () => { if (!document.hidden) tick(); });
 function loop() {
+  const gdUp = !!S.status?.gdrive?.uploading;
   const active = S.jobs.some(j => ["queued", "running", "live"].includes(j.status) || j.clips.some(c => c.status === "queued" || c.status === "rendering"))
-    || S.status?.gdrive?.queued > 0;
+    || S.status?.gdrive?.queued > 0 || gdUp;
   // quick while something is being made, relaxed otherwise, and slow when the tab is in the background
   const waiting = S.creators.some(c => (c.channels && Object.keys(c.channels).length && !c.profile?.pic) || c.live_job && !jobOf(c.live_job));
-  setTimeout(async () => { await tick(); loop(); }, document.hidden ? 20000 : waiting ? 1000 : active ? 2000 : 4000);
+  setTimeout(async () => { await tick(); loop(); }, document.hidden ? 20000 : (waiting || gdUp) ? 1000 : active ? 2000 : 4000);
 }
 
 /* ============================================================ actions */
@@ -3411,6 +4530,31 @@ document.addEventListener("change", async e => {
   if (act === "gcovon") {
     await send("/api/settings", {cover_enabled: e.target.checked}, "PUT");
     S.status = await api("/api/status"); toast("Capa global atualizada", "ok"); if (S.view === "settings") drawSettings(); return;
+  }
+  if (act === "voiceon") {
+    const on = !!e.target.checked;
+    await send("/api/settings", {voice_assistant_enabled: on}, "PUT");
+    S.status = await api("/api/status");
+    if (!on) closeVchat();
+    syncVoiceUiVisibility();
+    drawShell();
+    toast(on ? "Assistente de voz ativado." : "Assistente de voz desativado.", "ok");
+    if (S.view === "settings") drawSettings();
+    return;
+  }
+  if (act === "deskautostart") {
+    const on = !!e.target.checked;
+    try {
+      const r = await send("/api/desktop/autostart", {enabled: on}, "PUT");
+      if (S.swizData) S.swizData.autostart = r;
+      toast(r.enabled ? "ViceCut configurado para iniciar com o Windows." : "Inicialização automática com o Windows desativada.", "ok");
+      if (S.view === "settings") drawSettings();
+      if ($("#setupdlg")?.open) renderSetupWizard();
+    } catch (err) {
+      e.target.checked = !on;
+      toast(err.message || "Não foi possível alterar a inicialização automática.", "bad");
+    }
+    return;
   }
   if (act === "covff") {
     const cid = e.target.dataset.cid || "";
@@ -3816,6 +4960,80 @@ document.addEventListener("click", async e => {
       b.disabled = false; return;
     }
     if (a === "tour") return startTour();
+    if (a === "opensetup") return openSetupWizard(0);
+    if (a === "deskdiag") {
+      b.disabled = true;
+      try {
+        const rep = await api("/api/desktop/diagnostics");
+        await navigator.clipboard.writeText(JSON.stringify(rep, null, 2));
+        toast("Relatório de diagnóstico (sem senhas/chaves) copiado!", "ok");
+      } catch (err) { toast(err.message || "Falha ao copiar diagnóstico.", "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "swizstep") { S.swizStep = Number(d.s || 0); return renderSetupWizard(); }
+    if (a === "swizprov") { S.swizProv = d.p || "openrouter"; S.swizMsg = ""; return renderSetupWizard(); }
+    if (a === "swizclose") { closeSetupWizard(); return; }
+    if (a === "swizmodel") {
+      b.disabled = true;
+      try {
+        await send("/api/setup/model", {});
+        toast("Baixando modelo de voz local (~480 MB)...", "ok");
+        await refreshSetupWizard();
+        startSetupModelPoll();
+      } catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "swizaisave") {
+      b.disabled = true;
+      try {
+        const p = S.swizProv || "openrouter";
+        const g = SWIZ_PROVIDERS[p] || SWIZ_PROVIDERS.openrouter;
+        const key = ($("#swiz_ai_key")?.value || "").trim();
+        const model = ($("#swiz_ai_model")?.value || g.model).trim();
+        if (!key && !S.swizData?.ai?.has_key) throw new Error("Cole sua chave de API antes de testar.");
+        await send("/api/ai", {provider: p, models: [model], key: key || undefined}, "PUT");
+        const tested = await send("/api/ai/test", {detailed: true, scope: "primary"});
+        S.status = await api("/api/status");
+        await refreshSetupWizard();
+        const ok = tested?.ok !== false && S.swizData?.ai?.ready;
+        S.swizMsg = ok ? "ok:IA conectada e testada com sucesso!" : ("bad:" + (tested?.error || "A chave foi salva, mas o teste falhou. Verifique o modelo ou a chave."));
+        renderSetupWizard();
+      } catch (err) {
+        S.swizMsg = "bad:" + (err.message || "Erro ao testar chave de IA.");
+        renderSetupWizard();
+      } finally { b.disabled = false; }
+      return;
+    }
+    if (a === "swizcreator") {
+      b.disabled = true;
+      try {
+        const name = ($("#swiz_cr_name")?.value || "").trim();
+        const channel = ($("#swiz_cr_url")?.value || "").trim();
+        if (!name || !channel) throw new Error("Preencha o nome do criador e o link do canal.");
+        await send("/api/creators", {name, channel});
+        await tick();
+        await refreshSetupWizard();
+        toast(`Criador "${name}" adicionado!`, "ok");
+        renderSetupWizard();
+      } catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "swizfinish") {
+      b.disabled = true;
+      try {
+        await send("/api/setup/complete", {setup_done: true});
+        S.status = await api("/api/status");
+        closeSetupWizard();
+        drawShell();
+        toast("Setup concluído! O ViceCut está pronto para criar clipes.", "ok");
+        go("overview");
+      } catch (err) { toast(err.message, "bad"); }
+      finally { b.disabled = false; }
+      return;
+    }
     if (a === "settab") { e.preventDefault(); S.stab = d.k; remember("settings", d.k); return drawSettings(); }
     if (a === "updhow") return updateHow();
     if (a === "updlater") { try { localStorage.setItem("peakcut_update_seen", S.status.update?.latest || ""); } catch {} return drawShell(); }
@@ -3844,9 +5062,27 @@ document.addEventListener("click", async e => {
       try {
         const raw = $("#gd_days").value.trim(), days = raw === "" ? 0 : Number(raw);
         if (!Number.isFinite(days)) throw new Error("Choose a number of days between 0 and 365.");
-        const gd = await send("/api/gdrive", {auto_after_post: $("#gd_after_post").checked, auto_days: Math.round(days)}, "PUT");
+        const n8nRaw = $("#gd_n8n_days")?.value?.trim() || "2", n8nDays = Number(n8nRaw);
+        if (!Number.isFinite(n8nDays) || n8nDays < 1 || n8nDays > 14) throw new Error("Choose N8N days ahead between 1 and 14.");
+        const gd = await send("/api/gdrive", {
+          auto_after_post: $("#gd_after_post").checked,
+          auto_days: Math.round(days),
+          n8n_enabled: !!$("#gd_n8n_enabled")?.checked,
+          n8n_days_ahead: Math.round(n8nDays),
+        }, "PUT");
         S.gd = gd; S.status.gdrive = {ready: gd.ready, connected: gd.connected, queued: gd.queued || 0};
         toast("Google Drive settings saved", "ok"); return drawSettings();
+      } finally { b.disabled = false; }
+    }
+    if (a === "gdn8nsync") {
+      b.disabled = true;
+      try {
+        const r = await send("/api/gdrive/n8n-sync", {background: true});
+        if (r.gdrive) S.status.gdrive = {ready: r.gdrive.ready, connected: r.gdrive.connected, queued: r.gdrive.queued || 0, uploading: !!r.gdrive.uploading, transfer: r.gdrive.transfer || null};
+        drawDriveIndicator();
+        toast(r.already_running ? "Envio estratégico para o Google Drive já está em andamento." : (r.total_due ? `Enviando até ${r.total_due} vídeo(s) para ${r.folder_root}… acompanhe na barra acima.` : "Nenhum vídeo agendado para exportar agora."), "ok");
+        setTimeout(() => tick(), 700);
+        return;
       } finally { b.disabled = false; }
     }
     if (a === "gddisconnect") {
@@ -3918,7 +5154,61 @@ document.addEventListener("click", async e => {
     if (a === "ovgroup") { S.ov.group = !S.ov.group; S.ov.limit = 60; return drawOverview(); }
     if (a === "ovclear") { S.ov = {...S.ov, creator:"", platform:"", status:"", format:"", limit:60}; return drawOverview(); }
     if (a === "ovmore") { S.ov.limit = (S.ov.limit || 60) + 60; return drawOverview(); }
+    if (a === "vdays") {
+      const cfg = vcCfg(d.s || "home");
+      cfg.days = Number(d.d); cfg.start_day = ""; cfg.end_day = "";
+      renderViewsCard(d.s || "home");
+      return ensureViewsChart(d.s || "home", true);
+    }
+    if (a === "vplat") {
+      const cfg = vcCfg(d.s || "home");
+      cfg.platform = d.p || "";
+      renderViewsCard(d.s || "home");
+      return ensureViewsChart(d.s || "home", true);
+    }
+    if (a === "vmode") {
+      const cfg = vcCfg(d.s || "home");
+      cfg.mode = d.m === "delta" ? "delta" : "posted";
+      renderViewsCard(d.s || "home");
+      return ensureViewsChart(d.s || "home", true);
+    }
+    if (a === "vclear") {
+      const sc = d.s || "home";
+      VCHART.cfg[sc] = {days: 14, platform: sc === "home" ? "" : sc, format: "", creator: "", start_day: "", end_day: "", mode: "posted"};
+      renderViewsCard(sc);
+      return ensureViewsChart(sc, true);
+    }
+    if (a === "vrefresh") {
+      const sc = d.s || "home";
+      b.disabled = true;
+      try {
+        const r = await send("/api/views/refresh", {days: 30});
+        toast(`Views atualizadas (${r.checked} vídeo(s) · ${Number(r.total_views || 0).toLocaleString("pt-BR")} views).`, r.errors?.length ? "bad" : "ok");
+        await ensureViewsChart(sc, true);
+        await loadOverview();
+      } finally { b.disabled = false; }
+      return;
+    }
     if (a === "qctrl") return openQueueCtrlDlg();
+    if (a === "vchat") return openVchat();
+    if (a === "vchatclose") return closeVchat();
+    if (a === "vchatmic") return toggleVchatMic();
+    if (a === "vchattts") return toggleVchatTts();
+    if (a === "vchatstop") return stopLiveVchat();
+    if (a === "vchatinterrupt") return interruptLiveVchat();
+    if (a === "vchatconfirm") return handleVchatConfirm(d.cid, true, b);
+    if (a === "vchatcancel") return handleVchatConfirm(d.cid, false, b);
+    if (a === "vchatchip") { openVchat(); return askVchat(d.q || ""); }
+    if (a === "ytwarnfilter") { S.ytOnlyWarn = !S.ytOnlyWarn; return drawPlatformView("youtube"); }
+    if (a === "ytcheck") {
+      b.disabled = true;
+      try {
+        const res = await send("/api/youtube/check-warnings", {});
+        toast(`YouTube checado (${res.checked} vídeos): ${res.warnings} aviso(s).`, res.warnings ? "bad" : "ok");
+        await loadOverview();
+      } finally { b.disabled = false; }
+      return;
+    }
     if (a === "qpreset") {
       await send("/api/queue/config", {preset: d.m || "weekend"}, "PUT");
       toast(`Ritmo ${d.m === "turbo" ? "Turbo" : d.m === "normal" ? "Padrão" : "Fim de Semana"} aplicado e fila recalculada!`, "ok");
@@ -3942,13 +5232,137 @@ document.addEventListener("click", async e => {
       await loadOverview();
       return openQueueCtrlDlg();
     }
-    if (a === "pcancel" || a === "pretry") { await api(`/api/posts/${d.id}/${a === "pcancel" ? "cancel" : "retry"}`, {method:"POST"}); return loadOverview(); }
+    if (a === "pcancel" || a === "pretry") {
+      await api(`/api/posts/${d.id}/${a === "pcancel" ? "cancel" : "retry"}`, {method:"POST"});
+      if (S.view === "calendar") return loadCalendar();
+      return loadOverview();
+    }
+    if (a === "calopenplat") {
+      CAL_STATE.platform = d.p || "all";
+      return go("calendar");
+    }
+    if (a === "calprev") { CAL_STATE.month = calShiftMonth(CAL_STATE.month, -1); return loadCalendar(); }
+    if (a === "calnext") { CAL_STATE.month = calShiftMonth(CAL_STATE.month, 1); return loadCalendar(); }
+    if (a === "caltoday") { CAL_STATE.month = ""; CAL_STATE.selectedDay = ""; return loadCalendar(); }
+    if (a === "caljump") { CAL_STATE.month = d.m || ""; CAL_STATE.selectedDay = ""; return loadCalendar(); }
+    if (a === "calday") {
+      CAL_STATE.selectedDay = d.d || "";
+      $$(".cal-cell.sel").forEach(el => el.classList.remove("sel"));
+      b.classList.add("sel");
+      return loadCalendarDay(CAL_STATE.selectedDay);
+    }
+    if (a === "calexpedite") {
+      const res = await send(`/api/posts/${encodeURIComponent(d.id)}/expedite`, {});
+      toast(`Clipe antecipado para hoje às ${res.time}!`, "ok");
+      return loadCalendar();
+    }
+    if (a === "calsimpreset") {
+      const hf = !!$('[data-csim="hype_first"]')?.checked;
+      await runCalSimulate({preset: d.m || "weekend", hype_first: hf});
+      return drawCalendar();
+    }
+    if (a === "calsimapply") {
+      const patch = readCalSimInputs();
+      await send("/api/queue/config", patch, "PUT");
+      toast("Novo ritmo aplicado e calendário rebalanceado!", "ok");
+      CAL_STATE.simCfg = null;
+      return loadCalendar();
+    }
+    if (a === "repday") {
+      REP_STATE.filter = "all";
+      return loadReportDay(d.d || "");
+    }
+    if (a === "repfilter") {
+      REP_STATE.filter = d.f || "all";
+      return drawReports();
+    }
+    if (a === "repgen") {
+      if (REP_STATE.busy) return;
+      REP_STATE.busy = true;
+      drawReports();
+      try {
+        const dayTarget = d.d || REP_STATE.day || "";
+        REP_STATE.report = await send(`/api/reports/${encodeURIComponent(dayTarget)}/generate`, {with_ai: true});
+        REP_STATE.list = await api("/api/reports?limit=35");
+        toast("Relatório atualizado e salvo com síntese executiva!", "ok");
+      } finally {
+        REP_STATE.busy = false;
+        drawReports();
+      }
+      return;
+    }
+    if (a === "repcopy") {
+      const txt = REP_STATE.report?.delivery_texts?.whatsapp || "";
+      if (!txt) return toast("Nenhum resumo disponível para copiar.", "bad");
+      await navigator.clipboard.writeText(txt);
+      return toast("Resumo diário formatado para WhatsApp/Telegram copiado!", "ok");
+    }
+    if (a === "repdeliver") {
+      const dayTarget = d.d || REP_STATE.day || "";
+      const res = await send(`/api/reports/${encodeURIComponent(dayTarget)}/deliver`, {});
+      if (res.ok) return toast("Relatório enviado pelos canais configurados!", "ok");
+      return toast((res.problems || ["Nenhum canal configurado."]).join(" · "), "bad");
+    }
     if (a === "copycap") {
       const p = (S.overview?.posts || []).find(x => x.id === d.id);
       const txt = p?.caption_ready || $(`[data-captext="${d.id}"]`)?.value || "";
       if (!txt) return toast("Sem legenda disponível ainda.", "bad");
       await navigator.clipboard.writeText(txt);
       return toast("Legenda completa e #hashtags copiadas!", "ok");
+    }
+    if (a === "ttcopyfinish") {
+      const p = (S.overview?.posts || []).find(x => x.id === d.id);
+      const txt = p?.caption_ready || $(`[data-captext="${d.id}"]`)?.value || "";
+      if (txt) await navigator.clipboard.writeText(txt);
+      await send(`/api/posts/${d.id}/inbox-done`, {done: true});
+      if (p) p.inbox_done = true;
+      toast("Legenda copiada e marcado como publicado no TikTok!", "ok");
+      return loadOverview();
+    }
+    if (a === "ttinboxtoggle") {
+      const done = d.done === "1";
+      await send(`/api/posts/${d.id}/inbox-done`, {done});
+      const p = (S.overview?.posts || []).find(x => x.id === d.id);
+      if (p) p.inbox_done = done;
+      toast(done ? "Marcado como publicado no TikTok!" : "Voltou para pendente no Inbox.", "ok");
+      return loadOverview();
+    }
+    if (a === "ttorder") {
+      S.ttInboxOrder = (S.ttInboxOrder || "asc") === "asc" ? "desc" : "asc";
+      return drawPlatformView("tiktok");
+    }
+    if (a === "ttshowdone") {
+      S.ttShowDone = !S.ttShowDone;
+      return drawPlatformView("tiktok");
+    }
+    if (a === "ttqrstart" || a === "ttvislogin") {
+      const visible = a === "ttvislogin";
+      const st = await send("/api/tiktok/browser/login", {visible});
+      S.ttBrowser = st;
+      toast(visible ? "Abrindo Chrome para login único..." : "Gerando QR Code em segundo plano (invisível)...", "ok");
+      drawPlatformView("tiktok");
+      return startTtQrPolling();
+    }
+    if (a === "ttqrcancel") {
+      S.ttBrowser = await api("/api/tiktok/browser/cancel", {method: "POST"});
+      if (_ttQrPollTimer) { clearInterval(_ttQrPollTimer); _ttQrPollTimer = null; }
+      return drawPlatformView("tiktok");
+    }
+    if (a === "ttbcheck") {
+      toast("Verificando sessão do TikTok Studio em segundo plano...", "ok");
+      S.ttBrowser = await api("/api/tiktok/browser/check", {method: "POST"});
+      toast(S.ttBrowser.connected ? `Sessão ativa (${S.ttBrowser.username || "@tiktok"})!` : "Sessão desconectada. Escaneie o QR Code.", S.ttBrowser.connected ? "ok" : "bad");
+      return loadOverview();
+    }
+    if (a === "ttbshot") {
+      S.ttShowShot = !S.ttShowShot;
+      return drawPlatformView("tiktok");
+    }
+    if (a === "ttbdisc") {
+      if (!await ask("Desconectar sessão do TikTok Studio?", "O perfil salvo do navegador será limpo e você precisará escanear o QR Code novamente.", "Desconectar", true)) return;
+      S.ttBrowser = await api("/api/tiktok/browser", {method: "DELETE"});
+      toast("Sessão do TikTok Studio removida.", "ok");
+      return loadOverview();
     }
     if (a === "copytags") {
       await navigator.clipboard.writeText(d.t || "");
@@ -4001,14 +5415,787 @@ document.addEventListener("click", async e => {
   } catch (err) { b.disabled = false; toast(err.message, "bad"); }
 });
 
+const VCHAT = {open:false, tts:true, busy:false, rec:false, conv:false, cancelRec:false, hist:[], recog:null, media:null, stream:null, chunks:[], vadTimer:0, ac:null, live:null, liveState:"idle", liveMuted:false, vizRole:"user", curBotEl:null};
+function voiceUiOn() {
+  return S.status?.voice?.ui_enabled !== false;
+}
+function syncVoiceUiVisibility() {
+  const on = voiceUiOn();
+  const fab = $("#vchat-fab"), p = $("#vchat-panel");
+  if (!on) {
+    if (VCHAT.open) closeVchat();
+    if (fab) fab.hidden = true;
+    if (p) p.hidden = true;
+  } else {
+    if (fab) fab.hidden = !!VCHAT.open;
+  }
+}
+function vchatSetState(state, text) {
+  VCHAT.liveState = state || "idle";
+  const pill = $("#vchat-state"), sub = $("#vchat-sub"), bar = $("#vchat-viz-bar"), intBtn = $("#vchat-int-btn");
+  const labels = {idle:"Pronto", connecting:"Conectando…", reconnecting:"Reconectando…", listening:"Ouvindo", thinking:"Pensando…", speaking:"Falando", muted:"Mudo", error:"Erro"};
+  if (pill) {
+    pill.textContent = labels[state] || "Pronto";
+    pill.classList.toggle("live", state === "listening" || state === "thinking");
+    pill.classList.toggle("speaking", state === "speaking");
+  }
+  if (sub && text) sub.textContent = text;
+  if (bar) bar.hidden = !(VCHAT.live && VCHAT.live.connected);
+  if (intBtn) intBtn.hidden = !(VCHAT.live && VCHAT.live.connected && state === "speaking");
+}
+function vchatDrawViz(role, rms) {
+  const cv = $("#vchat-viz");
+  if (!cv || cv.offsetParent === null) return;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+  const ctx2 = cv.getContext("2d");
+  if (!ctx2) return;
+  const w = cv.width, h = cv.height;
+  ctx2.clearRect(0, 0, w, h);
+  const bars = 26, bw = Math.floor(w / bars) - 2;
+  const amp = Math.min(1, Math.max(0.05, (rms || 0) * 9));
+  ctx2.fillStyle = role === "bot" ? "#FF2E93" : "#36E2D0";
+  const now = performance.now() / 140;
+  for (let i = 0; i < bars; i++) {
+    const wave = 0.35 + 0.65 * Math.abs(Math.sin(now + i * 0.45));
+    const bh = Math.max(3, Math.round(h * amp * wave));
+    ctx2.fillRect(i * (bw + 2), Math.floor((h - bh) / 2), bw, bh);
+  }
+}
+function vchatSyncIcons() {
+  const m = $("#vchat-mic-btn"), t = $("#vchat-tts-btn"), dot = $("#vchat-dot");
+  const liveOn = !!(VCHAT.live && VCHAT.live.connected);
+  if (m) {
+    m.innerHTML = ic("mic");
+    m.classList.toggle("rec", VCHAT.rec || (liveOn && !VCHAT.liveMuted));
+    m.title = liveOn ? (VCHAT.liveMuted ? "Reativar microfone (Espaço)" : "Mutar microfone (Espaço)") : (VCHAT.rec ? "Parar / enviar gravação" : "Iniciar conversa por voz (Alt+V)");
+  }
+  if (t) { t.innerHTML = ic("volume"); t.style.opacity = VCHAT.tts ? "1" : ".42"; t.title = VCHAT.tts ? "Voz ativa (clique para silenciar)" : "Voz silenciada (clique para ativar)"; }
+  if (dot) dot.style.background = (VCHAT.rec || (liveOn && !VCHAT.liveMuted)) ? "var(--bad)" : VCHAT.busy ? "var(--warn)" : "var(--ok)";
+}
+function addVchatMsg(role, text, cards, meta) {
+  const log = $("#vchat-log");
+  if (!log) return null;
+  const el = document.createElement("div");
+  el.className = "vchat-msg " + role;
+  const cHtml = Array.isArray(cards) && cards.length
+    ? `<div class="vchat-cards">${cards.map(c => `<div class="vchat-card"><span>${esc(c.label || "")}</span><b>${esc(c.value ?? "")}</b></div>`).join("")}</div>`
+    : "";
+  const mHtml = meta ? `<div class="vchat-meta">${esc(meta)}</div>` : "";
+  el.innerHTML = `<div class="vchat-txt">${esc(text || "")}</div>${cHtml}${mHtml}`;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+function appendLiveBotTurn(text, cards, opts) {
+  if (opts?.transient) {
+    vchatSetState("thinking", text);
+    return;
+  }
+  const log = $("#vchat-log");
+  if (VCHAT.curBotEl && VCHAT.curBotEl.isConnected) {
+    const tEl = VCHAT.curBotEl.querySelector(".vchat-txt");
+    if (tEl) tEl.textContent = (tEl.textContent ? tEl.textContent + " " : "") + text;
+    if (Array.isArray(cards) && cards.length && !VCHAT.curBotEl.querySelector(".vchat-cards")) {
+      const cWrap = document.createElement("div");
+      cWrap.className = "vchat-cards";
+      cWrap.innerHTML = cards.map(c => `<div class="vchat-card"><span>${esc(c.label || "")}</span><b>${esc(c.value ?? "")}</b></div>`).join("");
+      const metaEl = VCHAT.curBotEl.querySelector(".vchat-meta");
+      if (metaEl) VCHAT.curBotEl.insertBefore(cWrap, metaEl); else VCHAT.curBotEl.appendChild(cWrap);
+    }
+    if (log) log.scrollTop = log.scrollHeight;
+    return;
+  }
+  VCHAT.curBotEl = addVchatMsg("bot", text, cards || [], "Pipecat · tempo real");
+}
+const VCHAT_CONFIRMS = new Map();
+function renderVchatConfirm(prop) {
+  const log = $("#vchat-log");
+  if (!log || !prop?.confirm_id) return;
+  const cid = String(prop.confirm_id);
+  const ttl = Math.max(5, Number(prop.expires_in || 60));
+  const started = Date.now();
+  const el = document.createElement("div");
+  el.className = "vchat-confirm";
+  el.dataset.confirmId = cid;
+  el.setAttribute("role", "region");
+  el.setAttribute("aria-label", "Confirmação de ação");
+  const badge = prop.require_ui_click ? "Clique obrigatório" : "Confirmar no botão ou por voz";
+  el.innerHTML = `<div class="vchat-confirm-head"><span>${esc(badge)}</span><span class="vchat-confirm-t">${ttl}s</span></div>
+    <div>${esc(prop.summary_ptbr || prop.action || "Confirmar ação?")}</div>
+    <div class="vchat-confirm-bar"><i style="width:100%"></i></div>
+    <div class="vchat-confirm-acts">
+      <button class="btn sm primary" type="button" data-act="vchatconfirm" data-cid="${esc(cid)}">Confirmar</button>
+      <button class="btn sm" type="button" data-act="vchatcancel" data-cid="${esc(cid)}">Cancelar</button>
+    </div>`;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  const timer = setInterval(() => {
+    const rem = Math.max(0, ttl - (Date.now() - started) / 1000);
+    const tEl = el.querySelector(".vchat-confirm-t");
+    const bar = el.querySelector(".vchat-confirm-bar>i");
+    if (tEl) tEl.textContent = `${Math.ceil(rem)}s`;
+    if (bar) bar.style.width = `${Math.max(0, (rem / ttl) * 100)}%`;
+    if (rem <= 0) {
+      resolveVchatConfirm(cid, "expired", "Confirmação expirada (60s).");
+    }
+  }, 250);
+  VCHAT_CONFIRMS.set(cid, {el, timer});
+  setTimeout(() => el.querySelector('[data-act="vchatconfirm"]')?.focus(), 40);
+}
+function resolveVchatConfirm(cid, status, note) {
+  const rec = VCHAT_CONFIRMS.get(cid);
+  if (!rec) return;
+  clearInterval(rec.timer);
+  VCHAT_CONFIRMS.delete(cid);
+  const el = rec.el;
+  el.classList.add(status === "confirmed" ? "done" : "cancelled");
+  el.querySelectorAll("button").forEach(b => b.disabled = true);
+  const tEl = el.querySelector(".vchat-confirm-t");
+  if (tEl) tEl.textContent = status === "confirmed" ? "Confirmada" : status === "expired" ? "Expirada" : "Cancelada";
+  if (note) {
+    const d = document.createElement("div");
+    d.className = "vchat-meta";
+    d.textContent = note;
+    el.appendChild(d);
+  }
+}
+async function handleVchatConfirm(cid, approve, btn) {
+  if (!cid) return;
+  const rec = VCHAT_CONFIRMS.get(cid);
+  rec?.el?.querySelectorAll("button").forEach(b => b.disabled = true);
+  try {
+    const url = approve ? `/api/voice/confirmations/${encodeURIComponent(cid)}/confirm` : `/api/voice/confirmations/${encodeURIComponent(cid)}/cancel`;
+    const res = await send(url, {});
+    if (approve) {
+      resolveVchatConfirm(cid, "confirmed", "Ação executada via botão do painel.");
+      if (res?.cards?.length) addVchatMsg("bot", res.summary_ptbr || "Ação confirmada e executada.", res.cards, "Confirmado no painel");
+      toast(res?.summary_ptbr || "Ação executada.", "ok");
+      try { await tick(); } catch {}
+    } else {
+      resolveVchatConfirm(cid, "cancelled", "Cancelada pelo operador.");
+    }
+  } catch (err) {
+    resolveVchatConfirm(cid, "cancelled", err?.message || "Falha ao confirmar.");
+    toast(err?.message || "Não foi possível confirmar esta ação.", "bad");
+  }
+}
+function speakVchatReply(text, afterSpeak) {
+  if (!VCHAT.tts || !text || !("speechSynthesis" in window)) {
+    if (afterSpeak) setTimeout(afterSpeak, 120);
+    return;
+  }
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "pt-BR";
+    u.rate = 1.05;
+    let done = false;
+    const finish = () => { if (!done) { done = true; if (afterSpeak) afterSpeak(); } };
+    u.onend = finish;
+    u.onerror = finish;
+    speechSynthesis.speak(u);
+    setTimeout(finish, Math.max(4000, Math.min(25000, text.length * 110)));
+  } catch {
+    if (afterSpeak) afterSpeak();
+  }
+}
+function _cleanupVchatStream() {
+  if (VCHAT.vadTimer) { clearInterval(VCHAT.vadTimer); VCHAT.vadTimer = 0; }
+  try { VCHAT.ac?.close(); } catch {}
+  VCHAT.ac = null;
+  try { VCHAT.stream?.getTracks().forEach(t => t.stop()); } catch {}
+  VCHAT.stream = null;
+}
+function stopVchatMic(cancel = false) {
+  VCHAT.cancelRec = !!cancel;
+  VCHAT.rec = false;
+  if (cancel) VCHAT.conv = false;
+  if (VCHAT.vadTimer) { clearInterval(VCHAT.vadTimer); VCHAT.vadTimer = 0; }
+  try { VCHAT.recog?.abort ? VCHAT.recog.abort() : VCHAT.recog?.stop(); } catch {}
+  try { if (VCHAT.media && VCHAT.media.state === "recording") VCHAT.media.stop(); else _cleanupVchatStream(); } catch { _cleanupVchatStream(); }
+  vchatSyncIcons();
+}
+function openVchat() {
+  if (!voiceUiOn()) return;
+  const p = $("#vchat-panel"), f = $("#vchat-fab");
+  if (!p) return;
+  VCHAT.open = true;
+  p.hidden = false;
+  if (f) f.hidden = true;
+  vchatSyncIcons();
+  if (!$("#vchat-log")?.children.length) {
+    const log = $("#vchat-log");
+    const el = document.createElement("div");
+    el.className = "vchat-msg bot";
+    el.innerHTML = `<div>Pronto. Pergunte digitando ou inicie a conversa por voz:</div>
+      <div class="vchat-meta" style="margin-top:6px">Privacidade: o áudio é transcrito localmente; apenas o texto da pergunta pode ser enviado à OpenRouter para resposta.</div>
+      <div class="row" style="margin-top:8px"><button class="btn sm primary" type="button" data-act="vchatmic">${ic("mic")}Ativar microfone e conversar</button></div>`;
+    log?.appendChild(el);
+  }
+  setTimeout(() => $("#vchat-in")?.focus(), 40);
+}
+function interruptLiveVchat() {
+  if (VCHAT.live && VCHAT.live.connected) {
+    VCHAT.live.flushPlayback();
+    VCHAT.curBotEl = null;
+    vchatSetState(VCHAT.liveMuted ? "muted" : "listening", "Fala interrompida — pode falar.");
+    vchatSyncIcons();
+  }
+}
+function stopLiveVchat() {
+  if (VCHAT.live) {
+    try { VCHAT.live.disconnect(); } catch {}
+    VCHAT.live = null;
+  }
+  VCHAT.curBotEl = null;
+  VCHAT.liveMuted = false;
+  vchatSetState("idle", "Pergunte por voz ou texto");
+  vchatSyncIcons();
+}
+function closeVchat() {
+  VCHAT.conv = false;
+  stopLiveVchat();
+  stopVchatMic(true);
+  try { speechSynthesis?.cancel(); } catch {}
+  VCHAT.open = false;
+  const p = $("#vchat-panel"), f = $("#vchat-fab");
+  if (p) p.hidden = true;
+  if (f) f.hidden = !voiceUiOn();
+}
+function toggleVchatTts() {
+  VCHAT.tts = !VCHAT.tts;
+  if (VCHAT.live) VCHAT.live.setTtsEnabled(VCHAT.tts);
+  if (!VCHAT.tts) try { speechSynthesis?.cancel(); } catch {}
+  vchatSyncIcons();
+}
+async function askVchat(q) {
+  const txt = String(q || "").trim();
+  if (!txt) return;
+  if (VCHAT.live && VCHAT.live.connected && VCHAT.live.ready) {
+    VCHAT.live.flushPlayback();
+    VCHAT.live.sendText(txt);
+    vchatSetState("thinking", "Consultando sistema…");
+    return;
+  }
+  if (VCHAT.busy) return;
+  try { speechSynthesis?.cancel(); } catch {}
+  VCHAT.busy = true;
+  vchatSyncIcons();
+  const sub = $("#vchat-sub");
+  if (sub) sub.textContent = "Consultando sistema…";
+  addVchatMsg("user", txt);
+  try {
+    const r = await send("/api/assistant/ask", {question: txt, history: VCHAT.hist.slice(-6)});
+    const reply = r.reply || "Sem resposta no momento.";
+    VCHAT.hist.push({q: txt, a: reply});
+    if (VCHAT.hist.length > 6) VCHAT.hist = VCHAT.hist.slice(-6);
+    addVchatMsg("bot", reply, r.cards || [], `${r.model || "local"} · ${r.ms ?? 0}ms`);
+    if (sub) sub.textContent = "Respondendo…";
+    speakVchatReply(r.speech || reply, () => {
+      if (sub) sub.textContent = VCHAT.conv ? "Ouvindo próxima pergunta…" : "Pergunte por voz ou texto";
+      if (VCHAT.conv && VCHAT.open && !VCHAT.rec && !VCHAT.busy) startVchatListen();
+    });
+  } catch (err) {
+    addVchatMsg("bot", "Erro ao consultar assistente: " + (err.message || err));
+    if (sub) sub.textContent = "Falha na consulta";
+  } finally {
+    VCHAT.busy = false;
+    vchatSyncIcons();
+  }
+}
+function _micExtFromMime(mime) {
+  const m = String(mime || "").toLowerCase();
+  if (m.includes("mp4") || m.includes("m4a") || m.includes("aac")) return "m4a";
+  if (m.includes("ogg") || m.includes("opus")) return "ogg";
+  if (m.includes("wav")) return "wav";
+  return "webm";
+}
+async function startVchatListen() {
+  if (VCHAT.rec || VCHAT.busy || !VCHAT.open) return;
+  try { speechSynthesis?.cancel(); } catch {}
+  const sub = $("#vchat-sub");
+  if (!window.isSecureContext) {
+    VCHAT.conv = false;
+    let httpsHint = "";
+    try {
+      const rem = await api("/api/remote");
+      if (rem?.tunnel_url) httpsHint = ` Link HTTPS do túnel: ${rem.tunnel_url}`;
+    } catch {}
+    const msg = "O navegador bloqueia microfone em HTTP de rede local. Abra em http://127.0.0.1:8766 neste PC ou pelo link HTTPS do túnel." + httpsHint;
+    addVchatMsg("bot", msg);
+    if (sub) sub.textContent = "Microfone exige HTTPS ou localhost";
+    return toast("Microfone bloqueado fora de HTTPS/localhost.", "bad");
+  }
+  if (navigator.mediaDevices?.getUserMedia && window.MediaRecorder) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+      try {
+        if ("speechSynthesis" in window) { const w = new SpeechSynthesisUtterance(""); w.volume = 0; speechSynthesis.speak(w); }
+      } catch {}
+      if (!VCHAT.open) { stream.getTracks().forEach(t => t.stop()); return; }
+      const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", ""].find(t => !t || MediaRecorder.isTypeSupported?.(t)) || "";
+      const rec = mime ? new MediaRecorder(stream, {mimeType: mime}) : new MediaRecorder(stream);
+      VCHAT.stream = stream; VCHAT.media = rec; VCHAT.chunks = []; VCHAT.rec = true; VCHAT.cancelRec = false; vchatSyncIcons();
+      if (sub) sub.textContent = "Ouvindo… fale sua pergunta (envia ao pausar)";
+      let spoke = false;
+      const startedAt = performance.now();
+      let lastSpeechAt = startedAt;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) {
+          const ac = new AC(); VCHAT.ac = ac;
+          const srcNode = ac.createMediaStreamSource(stream);
+          const an = ac.createAnalyser(); an.fftSize = 512;
+          srcNode.connect(an);
+          const buf = new Float32Array(an.fftSize);
+          VCHAT.vadTimer = setInterval(() => {
+            if (!VCHAT.rec || VCHAT.media?.state !== "recording") return;
+            an.getFloatTimeDomainData(buf);
+            let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+            const rms = Math.sqrt(sum / buf.length);
+            const now = performance.now();
+            if (rms > 0.015) {
+              if (!spoke) { spoke = true; if (sub) sub.textContent = "Captando voz… pare de falar para enviar"; }
+              lastSpeechAt = now;
+            } else if (spoke && now - lastSpeechAt > 1400 && now - startedAt > 1100) {
+              stopVchatMic(false);
+            } else if (now - startedAt > 25000) {
+              stopVchatMic(!spoke);
+            }
+          }, 120);
+        }
+      } catch {}
+      rec.ondataavailable = e => { if (e.data && e.data.size > 0) VCHAT.chunks.push(e.data); };
+      rec.onstop = async () => {
+        _cleanupVchatStream();
+        VCHAT.rec = false; vchatSyncIcons();
+        if (VCHAT.cancelRec) { VCHAT.cancelRec = false; if (sub) sub.textContent = "Conversa pausada"; return; }
+        const blob = new Blob(VCHAT.chunks, {type: rec.mimeType || mime || "audio/webm"});
+        if (blob.size < 250) {
+          if (sub) sub.textContent = "Áudio muito curto — fale mais perto do mic";
+          if (VCHAT.conv && VCHAT.open) setTimeout(startVchatListen, 350);
+          return;
+        }
+        VCHAT.busy = true; vchatSyncIcons();
+        if (sub) sub.textContent = "Transcrevendo e consultando sistema…";
+        try {
+          const fd = new FormData();
+          fd.append("file", blob, "voice." + _micExtFromMime(rec.mimeType || mime));
+          fd.append("history", JSON.stringify(VCHAT.hist.slice(-6)));
+          const r = await api("/api/assistant/audio", {method:"POST", body:fd});
+          if (r.transcript) {
+            addVchatMsg("user", r.transcript);
+            VCHAT.hist.push({q: r.transcript, a: r.reply || ""});
+            if (VCHAT.hist.length > 6) VCHAT.hist = VCHAT.hist.slice(-6);
+            addVchatMsg("bot", r.reply || "", r.cards || [], `${r.model || "local"} · ${r.ms ?? 0}ms`);
+            if (sub) sub.textContent = "Respondendo…";
+            speakVchatReply(r.speech || r.reply, () => {
+              if (sub) sub.textContent = VCHAT.conv ? "Ouvindo próxima pergunta…" : "Pergunte por voz ou texto";
+              if (VCHAT.conv && VCHAT.open && !VCHAT.rec && !VCHAT.busy) startVchatListen();
+            });
+          } else {
+            if (sub) sub.textContent = "Não entendi áudio — pode repetir";
+            if (VCHAT.conv && VCHAT.open) setTimeout(startVchatListen, 450);
+          }
+        } catch (err) {
+          VCHAT.conv = false;
+          addVchatMsg("bot", "Falha no áudio: " + (err.message || err));
+          if (sub) sub.textContent = "Erro ao enviar áudio";
+          toast(err.message || "Erro ao enviar áudio", "bad");
+        } finally {
+          VCHAT.busy = false; vchatSyncIcons();
+        }
+      };
+      rec.start(250);
+      return;
+    } catch (err) {
+      _cleanupVchatStream();
+      VCHAT.rec = false; VCHAT.conv = false; vchatSyncIcons();
+      let permState = "";
+      try { const p = await navigator.permissions?.query({name: "microphone"}); permState = p?.state || ""; } catch {}
+      const msg = (err?.name === "NotAllowedError" || permState === "denied")
+        ? "Microfone bloqueado nas permissões deste site. Clique no ícone de cadeado/ajustes ao lado da URL (barra de endereço), mude Microfone para Permitir e recarregue (F5)."
+        : err?.name === "NotFoundError"
+          ? "Nenhum microfone conectado ou ativo encontrado neste computador."
+          : "Não foi possível abrir o microfone: " + (err.message || err);
+      addVchatMsg("bot", msg);
+      if (sub) sub.textContent = "Microfone bloqueado ou indisponível";
+      return toast(msg, "bad");
+    }
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) {
+    VCHAT.rec = true; vchatSyncIcons();
+    if (sub) sub.textContent = "Ouvindo (pt-BR)…";
+    try {
+      const r = new SR();
+      VCHAT.recog = r;
+      r.lang = "pt-BR"; r.interimResults = false; r.maxAlternatives = 1;
+      r.onresult = ev => {
+        const tr = ev.results?.[0]?.[0]?.transcript || "";
+        stopVchatMic(false);
+        if (tr.trim()) askVchat(tr.trim());
+      };
+      r.onerror = ev => {
+        VCHAT.conv = false;
+        stopVchatMic(true);
+        const why = ev?.error ? ` (${ev.error})` : "";
+        if (sub) sub.textContent = `Reconhecimento de voz falhou${why}`;
+        toast(`Erro no microfone${why}.`, "bad");
+      };
+      r.onend = () => { if (VCHAT.rec) stopVchatMic(false); };
+      r.start();
+      return;
+    } catch { VCHAT.rec = false; VCHAT.conv = false; vchatSyncIcons(); }
+  }
+  VCHAT.conv = false;
+  toast("Microfone não suportado neste navegador.", "bad");
+}
+async function startLivePipecat() {
+  if (typeof ViceVoiceClient !== "function" || S.status?.voice?.enabled === false) {
+    return false;
+  }
+  vchatSetState("connecting", "Iniciando canal de voz em tempo real…");
+  const client = new ViceVoiceClient({
+    onState: (st, customText) => {
+      const msgMap = {
+        connecting: "Conectando ao assistente…",
+        reconnecting: "Conexão oscilou — reconectando…",
+        listening: VCHAT.liveMuted ? "Microfone silenciado (mudo)" : "Ouvindo em tempo real (pode interromper a qualquer momento)",
+        thinking: "Analisando e consultando o sistema…",
+        speaking: "Respondendo em voz… fale para interromper",
+      };
+      vchatSetState(VCHAT.liveMuted && st === "listening" ? "muted" : st, customText || msgMap[st]);
+      vchatSyncIcons();
+    },
+    onReady: () => {
+      vchatSetState("listening", "Ouvindo em tempo real (pode interromper a qualquer momento)");
+      vchatSyncIcons();
+    },
+    onUserText: (txt) => { VCHAT.curBotEl = null; addVchatMsg("user", txt); },
+    onBotText: (txt, cards, opts) => appendLiveBotTurn(txt, cards, opts),
+    onBotTurnEnd: () => { VCHAT.curBotEl = null; },
+    onConfirmation: (prop) => renderVchatConfirm(prop),
+    onConfirmationResolved: (ev) => resolveVchatConfirm(ev.confirm_id, ev.status === "confirmed" ? "confirmed" : "cancelled", ev.summary_ptbr || ""),
+    onSystemNote: (msg) => { VCHAT.curBotEl = null; addVchatMsg("bot", msg, [], "Sessão"); },
+    onLevel: (role, rms) => vchatDrawViz(role, rms),
+    onError: (msg) => {
+      VCHAT.curBotEl = null;
+      addVchatMsg("bot", "Assistente: " + msg);
+      vchatSetState("error", "Erro na chamada de voz");
+    },
+    onDisconnected: (reason) => {
+      VCHAT.live = null;
+      VCHAT.curBotEl = null;
+      VCHAT.liveMuted = false;
+      vchatSetState("idle", reason ? `Desconectado (${reason})` : "Chamada encerrada");
+      vchatSyncIcons();
+    },
+  });
+  client.setTtsEnabled(VCHAT.tts);
+  VCHAT.live = client;
+  try {
+    await client.connect();
+    vchatSyncIcons();
+    return true;
+  } catch (err) {
+    VCHAT.live = null;
+    if (err && err.fallback) {
+      vchatSetState("idle", "Modo padrão (voz streaming offline)");
+      return false;
+    }
+    throw err;
+  }
+}
+async function toggleVchatMic() {
+  if (VCHAT.live && VCHAT.live.connected) {
+    VCHAT.liveMuted = !VCHAT.liveMuted;
+    VCHAT.live.setMuted(VCHAT.liveMuted);
+    vchatSetState(VCHAT.liveMuted ? "muted" : "listening", VCHAT.liveMuted ? "Microfone no mudo" : "Ouvindo em tempo real…");
+    vchatSyncIcons();
+    return;
+  }
+  if (!VCHAT.rec && !VCHAT.busy) {
+    try {
+      const ok = await startLivePipecat();
+      if (ok) return;
+    } catch (err) {
+      let permState = "";
+      try { const p = await navigator.permissions?.query({name: "microphone"}); permState = p?.state || ""; } catch {}
+      const msg = (err?.name === "NotAllowedError" || permState === "denied")
+        ? "Microfone bloqueado nas permissões deste site. Clique no ícone ao lado da URL, mude Microfone para Permitir e recarregue (F5)."
+        : (err?.message || "Não foi possível iniciar o microfone.");
+      addVchatMsg("bot", msg);
+      vchatSetState("error", "Microfone bloqueado ou indisponível");
+      return toast(msg, "bad");
+    }
+  }
+  if (VCHAT.rec) {
+    VCHAT.conv = false;
+    return stopVchatMic(false);
+  }
+  VCHAT.conv = true;
+  return startVchatListen();
+}
+document.addEventListener("keydown", e => {
+  if (e.altKey && (e.key === "v" || e.key === "V")) {
+    if (!voiceUiOn()) return;
+    e.preventDefault();
+    if (VCHAT.open) toggleVchatMic(); else openVchat();
+  } else if (e.key === "Escape" && VCHAT.open && VCHAT_CONFIRMS.size) {
+    const lastCid = Array.from(VCHAT_CONFIRMS.keys()).pop();
+    if (lastCid) { e.preventDefault(); handleVchatConfirm(lastCid, false); }
+  } else if (e.code === "Space" && VCHAT.open && VCHAT.live?.connected && document.activeElement?.closest?.("#vchat-panel") && document.activeElement?.id !== "vchat-in") {
+    e.preventDefault();
+    toggleVchatMic();
+  }
+});
+$("#vchat-form")?.addEventListener("submit", e => {
+  e.preventDefault();
+  const inp = $("#vchat-in");
+  if (!inp) return;
+  const v = inp.value.trim();
+  if (!v) return;
+  inp.value = "";
+  askVchat(v);
+});
+vchatSyncIcons();
+
 $("#collapseBtn").innerHTML = ic("sidebar"); $("#menuBtn").innerHTML = ic("menu");
 document.addEventListener("change", e => {
   const s = e.target.closest?.("[data-ovf]");
-  if (!s) return;
-  S.ov[s.dataset.ovf] = s.value;
-  S.ov.limit = 60;
-  drawOverview();
+  if (s) {
+    S.ov[s.dataset.ovf] = s.value;
+    S.ov.limit = 60;
+    drawOverview();
+    return;
+  }
+  const vf = e.target.closest?.("[data-vf]");
+  if (vf) {
+    const sc = vf.dataset.s || "home", cfg = vcCfg(sc), k = vf.dataset.vf;
+    cfg[k] = vf.value;
+    if ((k === "start_day" || k === "end_day") && cfg.start_day && cfg.end_day) cfg.days = 0;
+    renderViewsCard(sc);
+    ensureViewsChart(sc, true);
+    return;
+  }
 });
+document.addEventListener("mouseover", e => {
+  const col = e.target.closest?.(".vc-col");
+  if (!col) return;
+  const sc = col.dataset.vscope, idx = Number(col.dataset.vidx);
+  const d = VCHART.data[sc]?.days?.[idx], tip = $(`#vtip-${sc}`);
+  if (!d || !tip) return;
+  const lab = new Date(d.day + "T12:00").toLocaleDateString("pt-BR", {weekday:"short", day:"2-digit", month:"short"});
+  const cfg = vcCfg(sc);
+  const split = (sc === "home" && !cfg.platform)
+    ? ` · YT <b>${Number(d.youtube || 0).toLocaleString("pt-BR")}</b> · IG <b>${Number(d.instagram || 0).toLocaleString("pt-BR")}</b> · TT <b>${Number(d.tiktok || 0).toLocaleString("pt-BR")}</b>`
+    : "";
+  const top = d.top_title ? `<span>Destaque: <b>${esc(d.top_title)}</b> (${Number(d.top_views || 0).toLocaleString("pt-BR")})</span>` : "";
+  tip.innerHTML = `<span><b>${esc(lab)}</b> — <b>${Number(d.views || 0).toLocaleString("pt-BR")}</b> views (${d.posts || 0} post${d.posts === 1 ? "" : "s"})${split}</span>${top}`;
+});
+document.addEventListener("change", e => {
+  const cf = e.target.closest?.("[data-calf]");
+  if (cf) {
+    CAL_STATE[cf.dataset.calf] = cf.value;
+    loadCalendar();
+    return;
+  }
+  const cs = e.target.closest?.("[data-csim]");
+  if (cs) {
+    runCalSimulate(readCalSimInputs());
+  }
+});
+/* ============================================================ guided desktop setup wizard */
+const SWIZ_PROVIDERS = {
+  openrouter: {
+    name: "OpenRouter (Recomendado · Grátis)",
+    badge: "Comece grátis",
+    desc: "Possui modelos gratuitos excelentes para encontrar clipes virais sem cartão de crédito.",
+    url: "https://openrouter.ai/keys",
+    model: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    steps: [
+      "Clique no botão abaixo para abrir openrouter.ai/keys e entre com sua conta Google.",
+      "Clique em Create Key, dê o nome ViceCut e confirme.",
+      "Copie a chave que começa com sk-or-... e cole no campo abaixo.",
+      "Clique em Salvar e Testar IA."
+    ]
+  },
+  gemini: {
+    name: "Google Gemini",
+    badge: "Google AI Studio",
+    desc: "Rápido, em português excelente e com cota gratuita no Google AI Studio.",
+    url: "https://aistudio.google.com/apikey",
+    model: "gemini-2.5-flash",
+    steps: [
+      "Abra aistudio.google.com/apikey e faça login com sua conta Google.",
+      "Clique em Create API key e selecione ou crie um projeto.",
+      "Copie a chave que começa com AIza... e cole abaixo.",
+      "Clique em Salvar e Testar IA."
+    ]
+  },
+  groq: {
+    name: "Groq (Ultra rápido)",
+    badge: "Alta velocidade",
+    desc: "Respostas em segundos com modelos Llama 3.3 e camada gratuita generosa.",
+    url: "https://console.groq.com/keys",
+    model: "llama-3.3-70b-versatile",
+    steps: [
+      "Acesse console.groq.com/keys e entre com sua conta.",
+      "Clique em Create API Key e escolha o nome ViceCut.",
+      "Copie a chave que começa com gsk_... e cole abaixo.",
+      "Clique em Salvar e Testar IA."
+    ]
+  },
+  openai: {
+    name: "OpenAI (ChatGPT API)",
+    badge: "Pago por uso",
+    desc: "Usa GPT-4o-mini diretamente pela sua conta OpenAI Platform.",
+    url: "https://platform.openai.com/api-keys",
+    model: "gpt-4o-mini",
+    steps: [
+      "Abra platform.openai.com/api-keys e faça login.",
+      "Clique em Create new secret key.",
+      "Copie a chave que começa com sk-... e cole abaixo.",
+      "Clique em Salvar e Testar IA."
+    ]
+  }
+};
+let _swizPoll = null;
+function stopSetupModelPoll() { if (_swizPoll) { clearInterval(_swizPoll); _swizPoll = null; } }
+function startSetupModelPoll() {
+  stopSetupModelPoll();
+  _swizPoll = setInterval(async () => {
+    if (!$("#setupdlg")?.open) return stopSetupModelPoll();
+    await refreshSetupWizard();
+    renderSetupWizard();
+    if (S.swizData?.model?.ready || !S.swizData?.model?.doing) stopSetupModelPoll();
+  }, 1500);
+}
+async function refreshSetupWizard() {
+  try { S.swizData = await api("/api/setup/status"); } catch {}
+}
+async function openSetupWizard(step = 0) {
+  const dlg = $("#setupdlg");
+  if (!dlg) return;
+  S.swizStep = Number(step || 0);
+  S.swizMsg = "";
+  await refreshSetupWizard();
+  S.swizProv = (S.swizData?.ai?.provider && SWIZ_PROVIDERS[S.swizData.ai.provider]) ? S.swizData.ai.provider : "openrouter";
+  renderSetupWizard();
+  if (!dlg.open) dlg.showModal();
+  if (S.swizData?.model?.doing) startSetupModelPoll();
+}
+function closeSetupWizard() {
+  stopSetupModelPoll();
+  const dlg = $("#setupdlg");
+  if (dlg?.open) dlg.close();
+}
+function renderSetupWizard() {
+  const dlg = $("#setupdlg"), d = S.swizData;
+  if (!dlg || !d) return;
+  const step = Math.max(0, Math.min(4, Number(S.swizStep || 0)));
+  const labels = ["1. Sistema & Voz", "2. Chave de IA", "3. Redes Sociais", "4. Drive & Windows", "5. Concluir"];
+  const doneFlags = [
+    !!(d.system?.ffmpeg_ok && d.model?.ready),
+    !!d.ai?.ready,
+    (d.social?.accounts_count || 0) > 0,
+    !!(d.autostart?.enabled || d.gdrive?.connected),
+    !!d.setup_done,
+  ];
+  let body = "";
+  if (step === 0) {
+    const sys = d.system || {}, m = d.model || {};
+    body = `<p class="help" style="margin:0">Verificamos tudo o que o ViceCut precisa para cortar vídeos e gerar legendas direto no seu computador.</p>
+      <div class="swiz-chk">
+        <div class="swiz-box"><b>Motor de Vídeo (FFmpeg)</b><span class="pill ${sys.ffmpeg_ok ? "ok" : "bad"}" style="width:fit-content">${sys.ffmpeg_ok ? "Pronto" + (sys.ffmpeg_bundled ? " (embutido)" : "") : "Não encontrado"}</span><span>${sys.ffmpeg_ok ? "Pronto para cortar, ajustar enquadramento e gravar legendas." : "Instale o FFmpeg ou reinstale o ViceCut."}</span></div>
+        <div class="swiz-box"><b>Espaço em Disco</b><span class="pill ${sys.disk_ok ? "ok" : "warn"}" style="width:fit-content">${Number(sys.free_gb || 0).toFixed(1)} GB livres</span><span>Pasta de dados: <code>${esc(d.data_dir || "")}</code></span></div>
+      </div>
+      <div class="swiz-box">
+        <div class="row" style="justify-content:space-between"><b>Modelo de Transcrição Local (~480 MB · download único)</b><span class="pill ${m.ready ? "ok" : m.doing ? "brand" : "warn"}">${m.ready ? "Instalado" : m.doing ? `Baixando ${m.percent || 0}%…` : "Pendente"}</span></div>
+        <span>Usado para legendar seus vídeos automaticamente sem pagar por minuto de áudio.</span>
+        ${m.doing ? `<div class="swiz-bar"><i style="width:${Math.max(4, m.percent || 0)}%"></i></div>` : ""}
+        ${m.error ? `<span style="color:var(--bad)">Erro: ${esc(m.error)}</span>` : ""}
+        ${!m.ready ? `<div class="row" style="margin-top:8px"><button class="btn primary sm" type="button" data-act="swizmodel" ${m.doing ? "disabled" : ""}>${m.doing ? "Baixando modelo…" : "Baixar modelo de voz agora"}</button></div>` : ""}
+      </div>`;
+  } else if (step === 1) {
+    const p = S.swizProv || "openrouter", g = SWIZ_PROVIDERS[p] || SWIZ_PROVIDERS.openrouter;
+    const msgKind = S.swizMsg?.startsWith("ok:") ? "ok" : S.swizMsg?.startsWith("bad:") ? "bad" : "";
+    const msgTxt = S.swizMsg ? S.swizMsg.slice(S.swizMsg.indexOf(":") + 1) : "";
+    body = `<p class="help" style="margin:0">A IA lê o vídeo, escolhe os melhores momentos virais e escreve títulos e ganchos em português. Escolha um provedor abaixo:</p>
+      <div class="swiz-grid">${Object.entries(SWIZ_PROVIDERS).map(([id, info]) => `<button type="button" class="swiz-card ${id === p ? "on" : ""}" data-act="swizprov" data-p="${id}">
+        <div class="row" style="justify-content:space-between"><b>${esc(info.name)}</b><span class="pill">${esc(info.badge)}</span></div>
+        <small>${esc(info.desc)}</small></button>`).join("")}</div>
+      <div class="swiz-box">
+        <b>Como pegar sua chave no ${esc(g.name)}</b>
+        <ol class="swiz-ol">${g.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>
+        <div class="row" style="margin-top:8px"><a class="btn sm" href="${esc(g.url)}" target="_blank" rel="noopener">Abrir site para gerar chave ↗</a></div>
+      </div>
+      <div class="fields">
+        <label class="f">Chave de API (${esc(g.name)})<input id="swiz_ai_key" type="password" autocomplete="off" placeholder="${d.ai?.has_key && d.ai?.provider === p ? "Chave já salva (" + esc(d.ai.key_hint || "ativa") + "). Cole outra para substituir" : "Cole sua chave de API aqui"}"></label>
+        <label class="f">Modelo recomendado<input id="swiz_ai_model" value="${esc((d.ai?.provider === p && d.ai?.models?.[0]) ? d.ai.models[0] : g.model)}" spellcheck="false"></label>
+      </div>
+      <div class="row"><button class="btn primary" type="button" data-act="swizaisave">${ic("bolt")}Salvar e Testar IA</button>${d.ai?.ready ? `<span class="pill ok">${ic("check")}IA pronta (${esc(d.ai.label || d.ai.provider)})</span>` : ""}</div>
+      ${msgTxt ? `<div class="note" style="margin:0;border-color:${msgKind === "ok" ? "var(--ok)" : "var(--bad)"}"><span>${esc(msgTxt)}</span></div>` : ""}`;
+  } else if (step === 2) {
+    const soc = d.social || {};
+    body = `<p class="help" style="margin:0">Esta etapa é <b>opcional</b>. Você pode usar o ViceCut apenas para cortar e baixar os clipes no PC, ou conectar YouTube, Instagram e TikTok para postar automaticamente.</p>
+      <div class="swiz-box">
+        <div class="row" style="justify-content:space-between"><b>Contas conectadas atualmente</b><span class="pill ${soc.accounts_count ? "ok" : ""}">${soc.accounts_count || 0} conectada(s)</span></div>
+        <span>Para conectar o <b>YouTube</b> e o <b>Google Drive</b> sem a conexão expirar a cada 7 dias, crie um app OAuth no Google Cloud e clique em <b>Publicar aplicativo (Em Produção)</b>.</span>
+        <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+          <div class="copyrow"><code>${esc(soc.youtube_redirect || "")}</code><button class="btn sm" type="button" data-act="copytext" data-t="${esc(soc.youtube_redirect || "")}">${ic("copy")}Copiar URI YouTube</button></div>
+          <div class="copyrow"><code>${esc(soc.gdrive_redirect || "")}</code><button class="btn sm" type="button" data-act="copytext" data-t="${esc(soc.gdrive_redirect || "")}">${ic("copy")}Copiar URI Drive</button></div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn sm primary" type="button" data-act="go" data-v="settings:apps" onclick="closeSetupWizard()">Abrir Conexão de Redes</button>
+          <a class="btn sm" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Abrir Google Cloud ↗</a>
+        </div>
+      </div>`;
+  } else if (step === 3) {
+    const auto = d.autostart || {}, gd = d.gdrive || {};
+    body = `<p class="help" style="margin:0">Deixe o ViceCut pronto para rodar sozinho no seu computador e fazer backup dos vídeos.</p>
+      <div class="swiz-box">
+        <b>Inicialização automática no Windows</b>
+        ${auto.supported
+          ? `<label class="sw" style="margin-top:6px"><input type="checkbox" data-act="deskautostart" ${auto.enabled ? "checked" : ""}><span>Iniciar o ViceCut na bandeja do sistema ao ligar o PC<small>Assim o servidor local e a fila automática de postagens funcionam sem você precisar abrir nada manualmente.</small></span></label>`
+          : `<span>Disponível ao executar o aplicativo instalado no Windows.</span>`}
+      </div>
+      <div class="swiz-box">
+        <div class="row" style="justify-content:space-between"><b>Google Drive &amp; Pasta Local</b><span class="pill ${gd.connected ? "ok" : ""}">${gd.connected ? "Drive conectado" : "Opcional"}</span></div>
+        <span>Seus vídeos e banco local ficam salvos em: <code>${esc(d.data_dir || "")}</code></span>
+        <div class="row" style="margin-top:8px">
+          <button class="btn sm" type="button" data-act="go" data-v="settings:storage" onclick="closeSetupWizard()">Configurar Drive &amp; Pasta</button>
+          <button class="btn sm" type="button" data-act="deskdiag">${ic("copy")}Copiar diagnóstico</button>
+        </div>
+      </div>`;
+  } else {
+    body = `<p class="help" style="margin:0">Quase lá! Se quiser, cadastre já o seu primeiro criador/canal para monitorar vídeos automaticamente (ou pule e faça depois).</p>
+      <div class="swiz-box">
+        <b>Adicionar primeiro criador (opcional)</b>
+        <div class="fields" style="margin-top:6px">
+          <label class="f">Nome do canal / criador<input id="swiz_cr_name" placeholder="Ex: Canal Principal"></label>
+          <label class="f">Link do canal (YouTube, Twitch ou Kick)<input id="swiz_cr_url" placeholder="https://www.youtube.com/@seucanal"></label>
+        </div>
+        <div class="row" style="margin-top:8px"><button class="btn sm" type="button" data-act="swizcreator">${ic("plus")}Adicionar criador</button><span class="sub">${d.creators_count || 0} criador(es) cadastrado(s)</span></div>
+      </div>
+      <div class="swiz-chk">
+        <div class="swiz-box"><b>Resumo do Setup</b><span>FFmpeg: ${d.system?.ffmpeg_ok ? "OK" : "Pendente"} · Modelo de voz: ${d.model?.ready ? "Pronto" : d.model?.doing ? "Baixando…" : "Baixará ao 1º vídeo"}</span></div>
+        <div class="swiz-box"><b>Inteligência Artificial</b><span>${d.ai?.ready ? "Conectada (" + esc(d.ai.label || d.ai.provider) + ")" : "Pendente — você pode configurar depois em Configurações → AI"}</span></div>
+      </div>`;
+  }
+
+  dlg.innerHTML = `<div class="swiz-hd"><div><h2>Assistente de Configuração do ViceCut</h2><p>Passo ${step + 1} de 5 · Configure uma vez e deixe o ViceCut trabalhar por você.</p></div>
+      <button class="icon-btn" type="button" data-act="swizclose" aria-label="Fechar">${ic("x")}</button></div>
+    <div class="swiz-steps">${labels.map((lb, idx) => `<button type="button" class="swiz-step ${idx === step ? "on" : doneFlags[idx] ? "done" : ""}" data-act="swizstep" data-s="${idx}">${esc(lb)}</button>`).join("")}</div>
+    <div class="swiz-body">${body}</div>
+    <div class="swiz-ft">
+      <div>${step > 0 ? `<button class="btn" type="button" data-act="swizstep" data-s="${step - 1}">Voltar</button>` : `<button class="btn ghost" type="button" data-act="swizclose">Configurar depois</button>`}</div>
+      <div class="row">${step < 4 ? `<button class="btn primary" type="button" data-act="swizstep" data-s="${step + 1}">Próximo passo${ic("arrowr")}</button>`
+        : `<button class="btn primary" type="button" data-act="swizfinish">${ic("check")}Concluir Setup e Abrir ViceCut</button>`}</div>
+    </div>`;
+}
+
 try { if (localStorage.getItem("mini")) $("#app").classList.add("mini"); } catch {}
 $("#main").addEventListener("scroll", () => $(".topbar").classList.toggle("stuck", $("#main").scrollTop > 4), {passive:true});
 (async () => {
@@ -4034,10 +6221,12 @@ $("#main").addEventListener("scroll", () => $(".topbar").classList.toggle("stuck
     if (link) { sessionStorage.removeItem("peakcut_link"); go("overview"); $("#url").value = link; onLink($("#url")); $("#url").focus(); toast("Your link is ready. Press Make clips.", "ok"); }
   } catch {}
   loop();
-  if (S.status.tour && !$("#formdlg").open) setTimeout(startTour, 500);   // once, the first time someone signs in
+  if (S.status.user?.is_admin && !S.status.setup_done && !S.status.ai?.ready && !$("#formdlg").open) setTimeout(() => openSetupWizard(0), 350);
+  else if (S.status.tour && !$("#formdlg").open) setTimeout(startTour, 500);   // once, the first time someone signs in
   checkNew(true);
   setInterval(async () => { if (document.hidden) return; try { S.status = await api("/api/status"); drawShell(); checkNew(); } catch {} }, 20000);
 })();
 </script>
+<script src="/assets/voice-client.js" defer></script>
 </body>
 </html>
