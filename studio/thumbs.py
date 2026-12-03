@@ -37,13 +37,11 @@ def _load_font(size: int):
 
 
 def _try_ai_thumb(frame_bytes: bytes, text: str) -> bytes | None:
-    """Attempt Gemini image generation/editing when Gemini is active; return raw image bytes or None."""
+    """Attempt Gemini image generation/editing using saved Gemini credentials (even if OpenRouter is primary)."""
     try:
-        if not ai.ready() or ai.provider() != "gemini":
-            return None
-        cfg = ai.current()
-        addr = (cfg.get("base_url") or ai.PROVIDERS["gemini"][1]).rstrip("/")
-        key = cfg.get("key") or ""
+        cfg = ai._cfg_for("gemini")
+        addr = (cfg.get("base_url") or cfg.get("address") or ai.PROVIDERS["gemini"][1]).rstrip("/")
+        key = str(cfg.get("key") or "").strip()
         if not key:
             return None
         short = _short_text(text)
@@ -138,12 +136,12 @@ def _paste_facecam(canvas: Image.Image, raw: Image.Image, facecam: list | None) 
     inner = Image.new("RGB", (target_w + border * 2, target_h + border * 2), (255, 230, 0))
     inner.paste(cam, (border, border))
     framed.paste(inner, (outer, outer))
-    # Anchor over the same corner the webcam sits in, completely covering the smaller original
+    # Anchor directly over the original webcam center so it covers the smaller cam completely without duplicating it
     cx, cy = (x1 + x2) / 2.0 / max(1, raw.width), (y1 + y2) / 2.0 / max(1, raw.height)
-    px = (THUMB_W - framed.width - 18) if cx >= 0.5 else 18
-    py = 18 if cy < 0.5 else (THUMB_H - framed.height - 64)
+    px = max(18, min(THUMB_W - framed.width - 18, int(round(cx * THUMB_W - framed.width / 2))))
+    py = max(18, min(THUMB_H - framed.height - 64, int(round(cy * THUMB_H - framed.height / 2))))
     canvas.paste(framed, (px, py))
-    return cy >= 0.5 and cx >= 0.5
+    return py + framed.height >= int(THUMB_H * 0.55) and px >= int(THUMB_W * 0.45)
 
 
 def _paste_collage_split(canvas: Image.Image, primary: Image.Image, secondary: Image.Image | None) -> None:
@@ -272,6 +270,103 @@ def _draw_headline(canvas: Image.Image, text: str, has_facecam: bool) -> None:
         y += line_heights[idx] + 18
 
 
+def _l2_overlay_path() -> Path | None:
+    for base in (config.BUNDLE_DIR / "studio" / "assets", Path(__file__).resolve().parent / "assets"):
+        p = base / "viceloop_long_l2_overlay.png"
+        if p.is_file():
+            return p
+    return None
+
+
+def _compose_l2_hud(
+    raw: Image.Image,
+    sec_raw: Image.Image | None,
+    ov_path: Path,
+    text: str,
+    facecam: list | None,
+) -> Image.Image:
+    """Compose the 1280x720 Model L2 widescreen thumbnail (2-panel diagonal split + VI crest + lightning slash + hook box)."""
+    from . import covers
+
+    canvas = Image.new("RGB", (THUMB_W, THUMB_H), (8, 6, 18))
+    left_fit = ImageOps.fit(raw, (920, THUMB_H), method=Image.Resampling.LANCZOS)
+    left_fit = ImageEnhance.Contrast(left_fit).enhance(1.22)
+    left_fit = ImageEnhance.Color(left_fit).enhance(1.28)
+    left_fit = ImageEnhance.Sharpness(left_fit).enhance(1.18)
+    canvas.paste(left_fit, (0, 0))
+
+    if sec_raw is not None:
+        sec = sec_raw.copy()
+    else:
+        w, h = raw.size
+        zw, zh = max(16, int(w * 0.58)), max(16, int(h * 0.58))
+        x0, y0 = max(0, (w - zw) // 2), max(0, (h - zh) // 3)
+        sec = raw.crop((x0, y0, min(w, x0 + zw), min(h, y0 + zh)))
+    right_fit = ImageOps.fit(sec, (580, THUMB_H), method=Image.Resampling.LANCZOS)
+    right_fit = ImageEnhance.Contrast(right_fit).enhance(1.24)
+    right_fit = ImageEnhance.Color(right_fit).enhance(1.30)
+    right_fit = ImageEnhance.Sharpness(right_fit).enhance(1.20)
+    right_layer = Image.new("RGB", (THUMB_W, THUMB_H), (0, 0, 0))
+    right_layer.paste(right_fit, (THUMB_W - 580, 0))
+    rmask = Image.new("L", (THUMB_W, THUMB_H), 0)
+    ImageDraw.Draw(rmask).polygon([(888, 0), (THUMB_W, 0), (THUMB_W, THUMB_H), (706, THUMB_H)], fill=255)
+    canvas.paste(right_layer, (0, 0), rmask)
+
+    with Image.open(ov_path) as ovim:
+        ov_rgba = ovim.convert("RGBA")
+        if ov_rgba.size != (THUMB_W, THUMB_H):
+            ov_rgba = ov_rgba.resize((THUMB_W, THUMB_H), Image.Resampling.LANCZOS)
+    canvas = Image.alpha_composite(canvas.convert("RGBA"), ov_rgba).convert("RGB")
+    draw = ImageDraw.Draw(canvas)
+
+    # Optional top-right neon cyan facecam box [996, 40, 1236, 250]
+    if facecam and len(facecam) == 4:
+        try:
+            fx, fy, fw, fh = (int(round(float(v))) for v in facecam)
+            if fw > 12 and fh > 12:
+                x1, y1 = max(0, min(raw.width - 1, fx)), max(0, min(raw.height - 1, fy))
+                x2, y2 = max(x1 + 1, min(raw.width, fx + fw)), max(y1 + 1, min(raw.height, fy + fh))
+                if (x2 - x1) > 12 and (y2 - y1) > 12:
+                    cam = raw.crop((x1, y1, x2, y2))
+                    cam = ImageEnhance.Contrast(cam).enhance(1.14)
+                    cam = ImageEnhance.Color(cam).enhance(1.16)
+                    pw, ph = 236, 206
+                    px, py = THUMB_W - pw - 42, 42
+                    cam_fit = ImageOps.fit(cam, (pw, ph), method=Image.Resampling.LANCZOS)
+                    draw.rounded_rectangle([px - 5, py - 5, px + pw + 5, py + ph + 5], radius=16, fill=(8, 6, 20), outline=(54, 226, 208), width=4)
+                    canvas.paste(cam_fit, (px, py))
+        except Exception:  # noqa: BLE001
+            pass
+
+    # Dynamic hook text inside bottom-left neon box [52, 550, 680, 666]
+    hook = covers._compact_long_hook_text(text) if text else ""
+    if hook:
+        wlist = hook.split()
+        fsize = 86
+        font = _load_font(fsize)
+        while fsize > 38:
+            font = _load_font(fsize)
+            if draw.textbbox((0, 0), hook, font=font, stroke_width=5)[2] <= 606:
+                break
+            fsize -= 4
+        mid = max(1, len(wlist) // 2)
+        part1 = " ".join(wlist[:mid])
+        part2 = " ".join(wlist[mid:])
+        full_bb = draw.textbbox((0, 0), hook, font=font, stroke_width=5)
+        fw_tot = full_bb[2] - full_bb[0]
+        fh_tot = full_bb[3] - full_bb[1]
+        tx = 52 + (628 - fw_tot) // 2
+        ty = 550 + (116 - fh_tot) // 2 - 8
+        if part2 and hasattr(font, "getlength"):
+            p1_str = part1 + " "
+            p1_w = int(font.getlength(p1_str))
+            draw.text((tx, ty), p1_str, font=font, fill=(255, 255, 255), stroke_width=5, stroke_fill=(0, 0, 0))
+            draw.text((tx + p1_w, ty), part2, font=font, fill=(255, 230, 0), stroke_width=5, stroke_fill=(0, 0, 0))
+        else:
+            draw.text((tx, ty), hook, font=font, fill=(255, 230, 0), stroke_width=5, stroke_fill=(0, 0, 0))
+    return canvas
+
+
 def _compose_local(
     frame_path: Path,
     out_jpg: Path,
@@ -289,6 +384,11 @@ def _compose_local(
                 sec_raw = sec_in.convert("RGB")
         except Exception:  # noqa: BLE001
             sec_raw = None
+    ov_l2 = _l2_overlay_path() if collage else None
+    if ov_l2 is not None:
+        canvas = _compose_l2_hud(raw, sec_raw, ov_l2, text=text, facecam=facecam)
+        canvas.save(out_jpg, format="JPEG", quality=93, optimize=True)
+        return out_jpg
     canvas = ImageOps.fit(raw, (THUMB_W, THUMB_H), method=Image.Resampling.LANCZOS)
     canvas = ImageEnhance.Contrast(canvas).enhance(1.22)
     canvas = ImageEnhance.Color(canvas).enhance(1.26)
@@ -321,9 +421,9 @@ def generate(
     try:
         frame_path = work / "frame.jpg"
         t = max(0.0, float(peak_t or 1.2))
-        run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1", "-q:v", "2", str(frame_path)])
+        run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1", "-strict", "unofficial", "-q:v", "2", str(frame_path)])
         if not frame_path.is_file():
-            run(["ffmpeg", "-y", "-v", "error", "-ss", "0.00", "-i", str(src), "-frames:v", "1", "-q:v", "2", str(frame_path)])
+            run(["ffmpeg", "-y", "-v", "error", "-ss", "0.00", "-i", str(src), "-frames:v", "1", "-strict", "unofficial", "-q:v", "2", str(frame_path)])
         candidates = [frame_path] if frame_path.is_file() else []
         alt_times = [max(0.0, t - 2.5) if t >= 2.6 else max(0.0, t * 0.35), t + 2.5]
         for idx, at in enumerate(alt_times, 1):
@@ -331,7 +431,7 @@ def generate(
                 continue
             ap = work / f"alt{idx}.jpg"
             try:
-                run(["ffmpeg", "-y", "-v", "error", "-ss", f"{at:.2f}", "-i", str(src), "-frames:v", "1", "-q:v", "2", str(ap)])
+                run(["ffmpeg", "-y", "-v", "error", "-ss", f"{at:.2f}", "-i", str(src), "-frames:v", "1", "-strict", "unofficial", "-q:v", "2", str(ap)])
                 if ap.is_file() and ap.stat().st_size > 200:
                     candidates.append(ap)
             except Exception:  # noqa: BLE001

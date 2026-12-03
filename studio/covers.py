@@ -30,13 +30,14 @@ def _load_font(size: int, kind: str = "anton"):
     order = ("Anton-Regular.ttf", "ArchivoBlack-Regular.ttf", "Poppins-ExtraBold.ttf") if kind == "anton" else (
         "Poppins-ExtraBold.ttf", "Anton-Regular.ttf"
     )
-    for name in order:
-        p = config.FONTS_DIR / name
-        if p.is_file():
-            try:
-                return ImageFont.truetype(str(p), size)
-            except OSError:
-                continue
+    for directory in (config.FONTS_DIR, config.BUNDLE_DIR / "studio" / "fonts"):
+        for name in order:
+            path = directory / name
+            if path.is_file():
+                try:
+                    return ImageFont.truetype(str(path), size)
+                except OSError:
+                    continue
     return ImageFont.load_default()
 
 
@@ -49,9 +50,13 @@ def _save_cover_pair(im: Image.Image, dest: Path, dest_wide: Path):
     vert.save(tmp, format="JPEG", quality=93, optimize=True)
     tmp.replace(dest)
 
-    # Compose 16:9 companion cover with blurred side backdrop when source isn't already widescreen
+    # Compose 16:9 companion cover: use Model L2 widescreen template when saving vertical Concept C cover
+    l2_def = _assets_dir() / "viceloop_long_l2_default.jpg" if "_assets_dir" in globals() else (Path(__file__).resolve().parent / "assets" / "viceloop_long_l2_default.jpg")
     if rgb.width / max(1, rgb.height) >= 1.35:
         wide = ImageOps.fit(rgb, (WIDE_W, WIDE_H), method=Image.Resampling.LANCZOS)
+    elif l2_def.is_file():
+        with Image.open(l2_def) as wim:
+            wide = ImageOps.fit(wim.convert("RGB"), (WIDE_W, WIDE_H), method=Image.Resampling.LANCZOS)
     else:
         bg = ImageOps.fit(rgb, (WIDE_W, WIDE_H), method=Image.Resampling.BILINEAR)
         bg = bg.filter(ImageFilter.GaussianBlur(radius=22))
@@ -111,32 +116,34 @@ def delete_cover(cid: str | None = None) -> dict:
 
 def cover_file(cid: str | None = None, wide: bool = False) -> Path | None:
     """Resolve the active default cover JPEG path for a creator (or global when cid is None), or None."""
+    from . import accounts
+    st = accounts.settings()
+    g_enabled = bool(st.get("cover_enabled"))
+
+    def _global_path() -> Path | None:
+        if not g_enabled:
+            return None
+        gp = _global_cover_path(wide=wide)
+        if not gp.is_file() and wide:
+            gp = _global_cover_path(wide=False)
+        return gp if gp.is_file() else None
+
     if cid:
         c = creators.get(cid)
         if not c:
-            return None
-        mode = str(c.get("cover_mode") or "clip")
-        if mode == "clip":
+            return _global_path()
+        mode = str(c.get("cover_mode") or "global")
+        if mode == "off":
             return None
         if mode == "custom":
             p = _creator_cover_path(cid, wide=wide)
             if not p.is_file() and wide:
                 p = _creator_cover_path(cid, wide=False)
-            return p if p.is_file() else None
+            return p if p.is_file() else _global_path()
         if mode == "global":
-            p = _global_cover_path(wide=wide)
-            if not p.is_file() and wide:
-                p = _global_cover_path(wide=False)
-            return p if p.is_file() else None
+            return _global_path()
         return None
-    from . import accounts
-    st = accounts.settings()
-    if not st.get("cover_enabled"):
-        return None
-    p = _global_cover_path(wide=wide)
-    if not p.is_file() and wide:
-        p = _global_cover_path(wide=False)
-    return p if p.is_file() else None
+    return _global_path()
 
 
 def should_inject_first_frame(cid: str | None = None) -> Path | None:
@@ -447,3 +454,433 @@ def generate_ai_cover(prompt: str = "", cid: str | None = None) -> dict:
         accounts.save_settings({"cover_enabled": True})
     ctx.bump()
     return {**status(cid), "source": used_source}
+
+
+def _assets_dir() -> Path:
+    cand = config.BUNDLE_DIR / "studio" / "assets"
+    if cand.is_dir():
+        return cand
+    return Path(__file__).resolve().parent / "assets"
+
+
+def hud_template_path() -> Path | None:
+    p = _assets_dir() / "viceloop_short_hud_template.jpg"
+    return p if p.is_file() else None
+
+
+def long_l2_overlay_path() -> Path | None:
+    p = _assets_dir() / "viceloop_long_l2_overlay.png"
+    return p if p.is_file() else None
+
+
+def ensure_long_clip_cover(job: dict, clip: dict, mp4_path: Path, title: str = "") -> Path | None:
+    """Build or update a 16:9 Long video's Model L2 (1280x720) thumbnail from its MP4 right before upload."""
+    from . import thumbs
+
+    mp4 = Path(mp4_path)
+    if not mp4.is_file():
+        return None
+    jdir = Path(job["dir"]) / "clips" if (job and job.get("dir")) else mp4.parent
+    jdir.mkdir(parents=True, exist_ok=True)
+    fname = Path(str(clip.get("file") or mp4.name)).stem + "_l2.jpg"
+    out_jpg = jdir / fname
+
+    dur = max(10.0, float(clip.get("end", 600)) - float(clip.get("start", 0)))
+    peak_t = clip.get("peak_t")
+    start_t = float(clip.get("start", 0))
+    if peak_t is not None and start_t <= float(peak_t) <= float(clip.get("end", 600)):
+        rel_t = float(peak_t) - start_t
+    else:
+        rel_t = dur * 0.35
+    ss = min(max(5.0 if dur > 15.0 else 1.0, rel_t), max(1.0, dur - 2.0))
+    try:
+        thumbs.generate(
+            mp4,
+            out_jpg,
+            peak_t=ss,
+            text=title or clip.get("title") or clip.get("hook") or "GTA VI",
+            facecam=clip.get("face"),
+            mode="local",
+            collage=True,
+        )
+        return out_jpg if out_jpg.is_file() else None
+    except Exception:  # noqa: BLE001
+        return out_jpg if out_jpg.is_file() else None
+
+
+def _compact_long_hook_text(text: str) -> str:
+    """Distill a clip title into a punchy 2-5 word uppercase hook for the Model L2 widescreen plate."""
+    raw = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
+    raw = re.sub(r"^(?:GTA\s*(?:6|VI)\s*[:\-–—]\s*)", "", raw, flags=re.I).strip()
+    raw = re.sub(r"\s*[\(\[]?\s*parte\s+\d+(?:\s*/\s*\d+)?\s*[\)\]]?", "", raw, flags=re.I).strip()
+    is_q = "?" in raw
+    first_clause = re.split(r"[!?.–—:|]", raw)[0].strip() or raw
+    first_clause = re.sub(r"^(?:o|a|os|as|um|uma)\s+", "", first_clause, flags=re.I).strip()
+    words = [w for w in re.split(r"\s+", first_clause) if w]
+    if not words:
+        return "VICE CITY!"
+    take = 4
+    if len(words) > 4 and words[3].upper() in ("GTA", "VICE") and words[4].upper().rstrip("!?.,") in ("6", "VI", "CITY"):
+        take = 5
+    picked = words[:take]
+    dangling = {"do", "da", "de", "dos", "das", "no", "na", "nos", "nas", "em", "com", "para", "por", "que", "e", "é", "ao", "à"}
+    while len(picked) > 2 and picked[-1].lower().rstrip(".,;:!?") in dangling:
+        if len(words) > len(picked):
+            picked.append(words[len(picked)])
+            break
+        picked.pop()
+    out = " ".join(picked).upper().rstrip(".,;:!?")
+    return f"{out}?" if is_q else f"{out}!"
+
+
+def short_hook_text(text: str) -> str:
+    """Put the subject and its payoff on two lines without chopping off the title."""
+    raw = re.sub(r"[\x00-\x09\x0b-\x1f\x7f]+", " ", str(text or "")).strip()
+    raw = re.sub(r"^GTA\s*(?:6|VI)\s*[:\-–—]\s*", "", raw, flags=re.I)
+    raw = re.sub(r"\s*[\[(]?\bparte\s+\d+(?:\s*/\s*\d+)?\s*[\])]?\s*$", "", raw, flags=re.I)
+    intro = re.match(
+        r"^(?:(?:o|a|um|uma)\s+)?"
+        r"(?:(?:streamer|jogadora?|criadora?)\s+(?:descobr(?:e|iu)|encontr(?:a|ou))"
+        r"|descobrindo|encontrando)(?:\s*[:–—-]\s*|\s+|$)(?:que\s+)?",
+        raw, flags=re.I,
+    )
+    if intro:
+        raw = raw[intro.end():]
+    raw = re.sub(r"^(?:o|a|os|as|um|uma)\s+", "", raw, flags=re.I).strip()
+    if not raw or not any(char.isalnum() for char in raw):
+        return "VICE CITY\nGTA VI!"
+
+    def finish(subject: str, payoff: str) -> str:
+        def _trim_clause(s: str, max_words: int = 4) -> str:
+            w = s.split()
+            if len(w) <= max_words:
+                return s
+            take = max_words
+            if len(w) > take and w[take - 1].upper() in ("GTA", "VICE") and w[take].upper().rstrip("!?.,") in ("6", "VI", "CITY"):
+                take += 1
+            picked = w[:take]
+            dangling = {"a", "as", "o", "os", "de", "do", "da", "dos", "das", "no", "na", "em", "e", "é", "que", "com", "por", "para", "um", "uma", "ao", "à", "mais", "muito", "bem", "tão", "tao"}
+            while len(picked) > 2 and picked[-1].lower().rstrip(".,;:!?") in dangling:
+                picked.pop()
+            return " ".join(picked)
+        s_clean = _trim_clause(subject.rstrip(" ,;:!?"), 4)
+        p_clean = _trim_clause(payoff.rstrip(" .,;:!?"), 4)
+        punctuation = "?" if ("?" in payoff or raw.rstrip().endswith("?")) else "!"
+        return f"{s_clean.upper()}\n{p_clean.upper()}{punctuation}"
+
+    # When title has multiple sentences ("Frase 1! Frase 2!"), keep the first sentence if it already has >= 4 words
+    clauses = [c.strip() for c in re.split(r"[!?.]+", raw) if any(ch.isalnum() for ch in c)]
+    if len(clauses) >= 2 and len(clauses[0].split()) >= 4:
+        raw = clauses[0] + ("?" if "?" in raw else "!")
+
+    parts = re.split(r"\s*(?:\n+|[|:;]|\s+[–—-]\s+)\s*", raw, maxsplit=1)
+    if len(parts) == 2 and all(any(char.isalnum() for char in part) for part in parts):
+        return finish(" ".join(parts[0].split()), " ".join(parts[1].split()))
+
+    raw = " ".join(raw.split())
+    boundary = re.search(
+        r"\s+(?=(?:que|quando|onde|é|são|foi|foram|virou|mudou|apareceu|revelou|"
+        r"descobert[oa]s?|encontrad[oa]s?|revelad[oa]s?|vazad[oa]s?)\b)",
+        raw, re.I,
+    )
+    if boundary:
+        return finish(raw[:boundary.start()], raw[boundary.end():])
+
+    game = re.search(r"\s+(?=(?:n[oa]s?|em)\s+(?:GTA\s*(?:6|VI)|Vice\s+City)\b)", raw, re.I)
+    if game:
+        payoff = raw[game.end():]
+        return finish(raw[:game.start()], f"Descoberta {payoff}" if intro else payoff)
+
+    if intro:
+        return finish(raw, "A descoberta")
+
+    words = raw.split()
+    if len(words) == 1 or re.fullmatch(r"(?:GTA\s*(?:6|VI)|Vice City)[!?]?", raw, re.I):
+        companion = "VICE CITY" if raw.upper().startswith("GTA") else "GTA VI"
+        return finish(raw, companion)
+
+    connectives = {"a", "as", "o", "os", "de", "do", "da", "dos", "das", "no", "na", "em",
+                   "e", "é", "que", "com", "por", "para", "um", "uma", "gta", "vice"}
+    raw_words = [word.lower().strip(".,;:!?") for word in words]
+    split_at = min(
+        range(1, len(words)),
+        key=lambda i: (
+            (raw_words[i - 1] in connectives),
+            abs(len(" ".join(words[:i])) - len(" ".join(words[i:]))),
+        ),
+    )
+    return finish(" ".join(words[:split_at]), " ".join(words[split_at:]))
+
+
+WIN_X0, WIN_Y0, WIN_X1, WIN_Y1 = 52, 448, 1028, 1245
+SHORT_PIP = (635, 470, 1005, 700)
+SHORT_HOOK = (96, 1290, 984, 1510)
+SHORT_CYAN = (54, 226, 208)
+SHORT_INK = (5, 4, 12)
+
+
+def _paste_short_game(cover: Image.Image, game: Image.Image) -> None:
+    size = (WIN_X1 - WIN_X0, WIN_Y1 - WIN_Y0)
+    game = ImageOps.fit(game, size, method=Image.Resampling.LANCZOS)
+    game = ImageEnhance.Contrast(game).enhance(1.18)
+    game = ImageEnhance.Color(game).enhance(1.22)
+    game = ImageEnhance.Sharpness(game).enhance(1.16)
+    mask = Image.new("L", size)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=11, fill=255)
+    cover.paste(game, (WIN_X0, WIN_Y0), mask)
+
+
+def _draw_short_window(cover: Image.Image) -> None:
+    ImageDraw.Draw(cover).rounded_rectangle(
+        (WIN_X0, WIN_Y0, WIN_X1 - 1, WIN_Y1 - 1), radius=11, outline=SHORT_CYAN, width=4,
+    )
+
+
+def _paste_short_facecam(cover: Image.Image, cam: Image.Image) -> None:
+    x0, y0, x1, y1 = SHORT_PIP
+    size = (x1 - x0, y1 - y0)
+    inset = (size[0] - 8, size[1] - 8)
+    tile = ImageOps.fit(cam, size, method=Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(18))
+    tile = ImageEnhance.Brightness(tile).enhance(0.36)
+    portrait = ImageOps.contain(cam, inset, method=Image.Resampling.LANCZOS)
+    tile.paste(portrait, ((size[0] - portrait.width) // 2, (size[1] - portrait.height) // 2))
+    local_box = (0, 0, size[0] - 1, size[1] - 1)
+    ImageDraw.Draw(tile).rounded_rectangle(local_box, radius=10, outline=SHORT_CYAN, width=4)
+    mask = Image.new("L", size)
+    ImageDraw.Draw(mask).rounded_rectangle(local_box, radius=10, fill=255)
+    cover.paste(tile, (x0, y0), mask)
+
+
+def _draw_short_hook(cover: Image.Image, title: str) -> None:
+    x0, y0, x1, y1 = SHORT_HOOK
+    lines = short_hook_text(title).splitlines()
+    draw = ImageDraw.Draw(cover)
+    draw.rectangle((x0, y0, x1 - 1, y1 - 1), fill=SHORT_INK)
+    gap = 16
+    width = x1 - x0 - 44
+    height = y1 - y0 - 26
+
+    for size in range(112, 0, -2):
+        font = _load_font(size, "anton")
+        stroke = max(1, round(size / 20))
+        boxes = [draw.textbbox((0, 0), line, font=font, stroke_width=stroke) for line in lines]
+        widths = [right - left for left, _, right, _ in boxes]
+        heights = [bottom - top for _, top, _, bottom in boxes]
+        if max(widths) <= width and sum(heights) + gap <= height:
+            break
+
+    y = y0 + (y1 - y0 - sum(heights) - gap) // 2
+    for line, bounds, w, h, color in zip(lines, boxes, widths, heights, ("#FFFFFF", "#FFE600")):
+        x = x0 + (x1 - x0 - w) // 2
+        draw.text((x - bounds[0], y - bounds[1]), line, font=font, fill=color,
+                  stroke_width=stroke, stroke_fill=(0, 0, 0))
+        y += h + gap
+
+
+_PART_BADGE_RE = re.compile(r"[\[(]?\bpart(?:e)?\s+(\d+)(?:\s*/\s*(\d+))?\s*[\])]?", re.I)
+
+
+def _extract_part_label(title: str = "", part_index: int | None = None, series_total: int | None = None) -> str:
+    if part_index and int(part_index) > 0:
+        if series_total and int(series_total) >= int(part_index):
+            return f"PARTE {int(part_index)}/{int(series_total)}"
+        return f"PARTE {int(part_index)}"
+    m = _PART_BADGE_RE.search(str(title or ""))
+    if m:
+        num, tot = m.group(1), m.group(2)
+        return f"PARTE {num}/{tot}" if tot else f"PARTE {num}"
+    return ""
+
+
+def _draw_short_part_badge(cover: Image.Image, label: str) -> None:
+    """Draw a high-contrast grid-safe 'PARTE X/N' pill in the top-left of the gameplay window."""
+    txt = str(label or "").strip().upper()
+    if not txt:
+        return
+    font = _load_font(42, "anton")
+    probe = ImageDraw.Draw(cover)
+    stroke = 2
+    bbox = probe.textbbox((0, 0), txt, font=font, stroke_width=stroke)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    pad_x, pad_y = 22, 12
+    x0, y0 = WIN_X0 + 20, WIN_Y0 + 22
+    w, h = tw + pad_x * 2, th + pad_y * 2
+    # Keep clear of the top-right facecam PiP (x=635)
+    if x0 + w > SHORT_PIP[0] - 18:
+        font = _load_font(34, "anton")
+        bbox = probe.textbbox((0, 0), txt, font=font, stroke_width=stroke)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        w, h = tw + pad_x * 2, th + pad_y * 2
+    pill = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(pill)
+    pd.rounded_rectangle((0, 0, w - 1, h - 1), radius=12, fill=(5, 4, 12, 232), outline=(255, 230, 0, 255), width=4)
+    tx = (w - tw) // 2 - bbox[0]
+    ty = (h - th) // 2 - bbox[1]
+    pd.text((tx, ty), txt, font=font, fill=(255, 230, 0, 255), stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
+    cover.paste(pill, (x0, y0), pill)
+
+
+def compose_short_cover(
+    frame_path: Path | None = None,
+    out_jpg: Path | None = None,
+    title: str = "",
+    layout: str = "",
+    facecam: list | None = None,
+    split_ratio: int = 45,
+    part_label: str = "",
+) -> Image.Image:
+    """Compose the 1080x1920 Concept C cover with a fixed HUD, gameplay, optional series badge and two-line hook."""
+    tpl = hud_template_path()
+    if tpl is not None:
+        with Image.open(tpl) as template:
+            comp = template.convert("RGB")
+    else:
+        comp = _compose_ai_poster({"badge": "GTA VI", "headline": "", "subline": "VICELOOP · GTA VI"}, None, "VICELOOP")
+
+    if frame_path and Path(frame_path).is_file():
+        try:
+            with Image.open(frame_path) as frame:
+                source = frame.convert("RGB")
+        except OSError:
+            source = None
+
+        if source is not None:
+            fw, fh = source.size
+            lay = str(layout or "").lower()
+            cam = None
+            game = source
+            if facecam is not None and len(facecam) == 4:
+                try:
+                    x, y, w, h = (round(float(value)) for value in facecam)
+                    box = (max(0, x), max(0, y), min(fw, x + w), min(fh, y + h))
+                    if box[2] - box[0] > 16 and box[3] - box[1] > 16:
+                        cam = source.crop(box)
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            elif fh > fw and lay in ("split_top", "split_bottom"):
+                from .render import H, split_heights
+
+                cam_h, game_h = split_heights(split_ratio)
+                seam = round(fh * (cam_h if lay == "split_top" else game_h) / H)
+                if 0 < seam < fh:
+                    upper = source.crop((0, 0, fw, seam))
+                    lower = source.crop((0, seam, fw, fh))
+                    cam, game = (upper, lower) if lay == "split_top" else (lower, upper)
+            elif fh > fw and fh >= 4:
+                # Rendered non-split clips can carry subtitles outside the middle gameplay band.
+                game = source.crop((0, int(fh * 0.33), fw, int(fh * 0.67)))
+
+            _paste_short_game(comp, game)
+            if cam is not None:
+                _paste_short_facecam(comp, cam)
+
+    _draw_short_window(comp)
+    badge = part_label or _extract_part_label(title)
+    if badge:
+        _draw_short_part_badge(comp, badge)
+    _draw_short_hook(comp, title)
+
+    if out_jpg:
+        from tempfile import NamedTemporaryFile
+
+        out_p = Path(out_jpg)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=out_p.parent, suffix=".tmp.jpg", delete=False) as handle:
+            tmp = Path(handle.name)
+        try:
+            comp.save(tmp, format="JPEG", quality=93, optimize=True, subsampling=0)
+            tmp.replace(out_p)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return comp
+
+
+def ensure_short_clip_cover(job: dict, clip: dict, mp4_path: Path, title: str = "") -> Path | None:
+    """Build or update a clip's 9:16 Concept C cover JPEG from its MP4 right before upload."""
+    import tempfile
+    from .media import run
+
+    mp4 = Path(mp4_path)
+    if not mp4.is_file():
+        return None
+    jdir = Path(job["dir"]) / "clips" if (job and job.get("dir")) else mp4.parent
+    jdir.mkdir(parents=True, exist_ok=True)
+    base_stem = re.sub(r"_ccff$", "", Path(str(clip.get("file") or mp4.name)).stem)
+    fname = base_stem + ".jpg"
+    out_jpg = jdir / fname
+
+    dur = max(1.0, float(clip.get("end", 30)) - float(clip.get("start", 0)))
+    peak_t = clip.get("peak_t")
+    start_t = float(clip.get("start", 0))
+    if peak_t is not None and start_t <= float(peak_t) <= float(clip.get("end", 30)):
+        rel_t = float(peak_t) - start_t
+    else:
+        rel_t = dur * 0.42
+    # Stay past t=3.2s when possible so any initial hook title card in the rendered MP4 has already faded
+    ss = min(max(3.2 if dur > 5.0 else 1.0, rel_t), max(0.5, dur - 0.8))
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="pc-short-cover-") as work:
+            tmp_frame = Path(work) / "frame.jpg"
+            run(["ffmpeg", "-y", "-v", "error", "-ss", f"{ss:.2f}", "-i", str(mp4), "-frames:v", "1", "-strict", "unofficial", "-q:v", "2", str(tmp_frame)])
+            compose_short_cover(
+                frame_path=tmp_frame if tmp_frame.is_file() else None,
+                out_jpg=out_jpg,
+                title=title or clip.get("title") or clip.get("hook") or "Clip",
+                layout=str(clip.get("layout") or "split_top"),
+                split_ratio=clip.get("split_ratio", 45),
+                part_label=_extract_part_label(
+                    title or clip.get("title") or "",
+                    clip.get("part_index"),
+                    clip.get("series_total"),
+                ),
+            )
+            if out_jpg.is_file() and mp4.parent != out_jpg.parent:
+                try:
+                    import shutil
+                    shutil.copyfile(str(out_jpg), str(mp4.parent / out_jpg.name))
+                except OSError:
+                    pass
+        return out_jpg if out_jpg.is_file() else None
+    except Exception:  # noqa: BLE001
+        return out_jpg if out_jpg.is_file() else None
+
+
+def ensure_short_first_frame_mp4(mp4_path: Path, cover_jpg: Path | None, clip: dict | None = None) -> Path:
+    """Ensure the 9:16 MP4 starts with 0.12s of its Concept C cover so TikTok displays it on the profile grid."""
+    from .media import run
+
+    mp4 = Path(mp4_path)
+    if not mp4.is_file() or not cover_jpg or not Path(cover_jpg).is_file():
+        return mp4
+    if isinstance(clip, dict) and clip.get("concept_c_ff"):
+        return mp4
+    stamped = mp4.with_name(f"{mp4.stem}_ccff.mp4")
+    if stamped.is_file() and stamped.stat().st_size > 10000:
+        return stamped
+    fc = (
+        f"[1:v]fps={config.OUT_FPS},scale={COVER_W}:{COVER_H}:force_original_aspect_ratio=increase,"
+        f"crop={COVER_W}:{COVER_H},setsar=1[vc];"
+        "[2:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[ac];"
+        f"[0:v]scale={COVER_W}:{COVER_H},setsar=1[vm];"
+        "[0:a:0]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[am];"
+        "[vc][ac][vm][am]concat=n=2:v=1:a=1[v][a]"
+    )
+    try:
+        run([
+            "ffmpeg", "-y", "-v", "error",
+            "-i", str(mp4),
+            "-loop", "1", "-framerate", str(config.OUT_FPS), "-t", "0.25", "-i", str(cover_jpg),
+            "-f", "lavfi", "-t", "0.25", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+            "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart",
+            str(stamped),
+        ])
+        if stamped.is_file() and stamped.stat().st_size > 10000:
+            if isinstance(clip, dict):
+                clip["concept_c_ff"] = True
+            return stamped
+    except Exception:  # noqa: BLE001
+        stamped.unlink(missing_ok=True)
+    return mp4

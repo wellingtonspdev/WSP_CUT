@@ -26,6 +26,13 @@ FONT_FILES = {"Poppins ExtraBold": "Poppins-ExtraBold.ttf", "Anton": "Anton-Regu
 CAP_MAX_W = 960   # captions never run wider than this, whatever is said
 
 
+def _fonts_src() -> Path:
+    cand = config.BUNDLE_DIR / "studio" / "fonts"
+    if cand.is_dir():
+        return cand
+    return Path(__file__).resolve().parent / "fonts"
+
+
 class _Font:
     """Measures text exactly as the renderer will draw it, so every word can be placed by hand: the highlighted
     word can grow without pushing its neighbours, and the heading box fits its text."""
@@ -33,7 +40,7 @@ class _Font:
 
     def __init__(self, name):
         import struct
-        path = Path(__file__).resolve().parent / "fonts" / FONT_FILES.get(name, FONT_FILES["Poppins ExtraBold"])
+        path = _fonts_src() / FONT_FILES.get(name, FONT_FILES["Poppins ExtraBold"])
         d = path.read_bytes()
         tables = {}
         for i in range(struct.unpack(">H", d[4:6])[0]):
@@ -73,15 +80,45 @@ class _Font:
 CAPTION_LEAD = 0.0  # measured: word stamps are within 0.15 s of the voice, so no shift is needed
 def install_fonts():
     """Copy the bundled caption fonts next to the data, so captions look the same on every machine and server."""
-    src = Path(__file__).resolve().parent / "fonts"
+    src = _fonts_src()
     for f in src.glob("*.ttf"):
         if not (config.FONTS_DIR / f.name).exists():
             shutil.copyfile(f, config.FONTS_DIR / f.name)
 
 
-LAYOUTS = {"blur": "Full frame + blurred fill", "zoom": "Zoomed in + blurred fill", "crop": "Fill the screen (centre crop)",
-           "gameplay": "Gameplay fills the screen, facecam in the corner",
-           "horizontal": "Horizontal 16:9 (full frame for YouTube)"}
+LAYOUTS = {
+    "split_top": "Webcam em cima + vídeo embaixo (tela cheia)",
+    "split_bottom": "Vídeo em cima + webcam embaixo (tela cheia)",
+    "gameplay": "Gameplay fills the screen, facecam in the corner",
+    "crop": "Fill the screen (centre crop)",
+    "zoom": "Zoomed in + blurred fill",
+    "blur": "Full frame + blurred fill",
+    "horizontal": "Horizontal 16:9 (full frame for YouTube)",
+}
+WEBCAM_LAYOUTS = ("split_top", "split_bottom", "gameplay")
+SPLIT_LAYOUTS = ("split_top", "split_bottom")
+SPLIT_RATIOS = (40, 45, 50)
+SPLIT_FALLBACKS = ("crop", "blur")
+
+
+def clean_split_ratio(val) -> int:
+    try:
+        n = int(float(val))
+    except (TypeError, ValueError):
+        return 45
+    return min(SPLIT_RATIOS, key=lambda r: abs(r - n))
+
+
+def clean_split_fallback(val) -> str:
+    s = str(val or "").strip().lower()
+    return s if s in SPLIT_FALLBACKS else "crop"
+
+
+def split_heights(split_ratio: int = 45) -> tuple[int, int]:
+    """Return even (cam_h, game_h) summing to H=1920 for split_top / split_bottom layouts."""
+    ratio = clean_split_ratio(split_ratio)
+    cam_h = max(384, min(1152, int(round(H * ratio / 100 / 2)) * 2))
+    return cam_h, H - cam_h
 
 
 def _ts(t):
@@ -112,13 +149,18 @@ def _groups(words, per):
     return out
 
 
-def geometry(src_w, src_h, layout):
+def geometry(src_w, src_h, layout, split_ratio: int = 45):
     """Where the video sits in the output frame, and where hook and captions go."""
     if layout == "horizontal":
         out_h = 1080 if src_h >= 1080 else 720
         return "horizontal", out_h, 0, out_h - 90
     if src_h >= src_w and layout != "crop":
-        layout = "crop"  # already vertical or square: nothing to gain from a blurred fill
+        layout = "crop"  # already vertical or square: nothing to gain from a blurred fill or split
+    if layout in SPLIT_LAYOUTS:
+        cam_h, game_h = split_heights(split_ratio)
+        seam_y = cam_h if layout == "split_top" else game_h
+        hook_y = min(H - 520, seam_y + 150) if layout == "split_top" else 260
+        return layout, H, hook_y, seam_y
     if layout == "blur":
         fg_h = min(H, int(round(W * src_h / src_w / 2)) * 2)
     elif layout == "zoom":
@@ -238,11 +280,50 @@ PIP_W = 380            # how wide the facecam is in the 1080-wide frame
 PIP_MARGIN = 26
 
 
-def _filter(layout, fg_h, facecam=None):
+def _split_game_crop_x(facecam, game_h: int, src_w: int, src_h: int) -> str:
+    """Choose horizontal crop offset for gameplay in split layouts to avoid duplicating a side webcam."""
+    if not (facecam and len(facecam) == 4 and src_w > 0 and src_h > 0):
+        return "(iw-ow)/2"
+    fx, _, fw, _ = (float(v) for v in facecam)
+    scale = max(W / src_w, game_h / src_h)
+    scaled_w = src_w * scale
+    slack = scaled_w - W
+    if slack < 24:
+        return "(iw-ow)/2"
+    cx_frac = (fx + fw / 2.0) / src_w
+    center_x = slack / 2.0
+    if cx_frac < 0.42:
+        cam_right = (fx + fw) * scale
+        if cam_right > center_x:
+            x = min(slack, max(center_x, cam_right + 8.0))
+            return str(int(round(x)))
+    elif cx_frac > 0.58:
+        cam_left = fx * scale
+        if cam_left < center_x + W:
+            x = max(0.0, min(center_x, cam_left - W - 8.0))
+            return str(int(round(x)))
+    return "(iw-ow)/2"
+
+
+def _filter(layout, fg_h, facecam=None, split_ratio: int = 45, src_w: int = 0, src_h: int = 0):
     if layout == "horizontal":
         out_w, out_h = (1920, 1080) if fg_h >= 1080 else (1280, 720)
         return (f"[0:v]fps={config.OUT_FPS},scale={out_w}:{out_h}:force_original_aspect_ratio=decrease,"
                 f"pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2,setsar=1[v0];")
+    if layout in SPLIT_LAYOUTS and facecam and len(facecam) == 4:
+        fx, fy, fw, fh = (int(v) for v in facecam)
+        if fw > 8 and fh > 8:
+            cam_h, game_h = split_heights(split_ratio)
+            gx = _split_game_crop_x(facecam, game_h, src_w, src_h)
+            stack = "[cam][game]vstack=inputs=2" if layout == "split_top" else "[game][cam]vstack=inputs=2"
+            return (
+                f"[0:v]fps={config.OUT_FPS},split=2[base][fc];"
+                f"[fc]crop={fw}:{fh}:{fx}:{fy},scale={W}:{cam_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={W}:{cam_h}:(iw-ow)/2:floor((ih-oh)*0.32),unsharp=5:5:0.45:5:5:0.0,setsar=1[cam];"
+                f"[base]scale={W}:{game_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={W}:{game_h}:{gx}:(ih-oh)/2,setsar=1[game];"
+                f"{stack},setsar=1[v0];"
+            )
     if layout == "gameplay" and facecam:
         # The game fills the screen, and the webcam sits in the top corner of it, so a viewer sees
         # the play and the face at the same time.
@@ -253,7 +334,7 @@ def _filter(layout, fg_h, facecam=None):
                     f"[base]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[b];"
                     f"[fc]crop={fw}:{fh}:{fx}:{fy},scale={PIP_W}:{pip_h},setsar=1[p];"
                     f"[b][p]overlay={W - PIP_W - PIP_MARGIN}:{PIP_MARGIN}[v0];")
-    if layout == "crop" or (layout == "gameplay" and not facecam):
+    if layout == "crop" or (layout in WEBCAM_LAYOUTS and not facecam):
         return f"[0:v]fps={config.OUT_FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[v0];"
     return (f"[0:v]fps={config.OUT_FPS},split=2[a][b];"
             f"[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,"
@@ -352,15 +433,12 @@ def render_compilation(src: Path, out_dir: Path, name: str, clip: dict, src_w: i
             cover_t = min(1.2, total_dur / 2)
         cover_t = max(0.0, min(max(0.0, total_dur - 0.1), cover_t))
         run(["ffmpeg", "-y", "-v", "error", "-ss", f"{cover_t:.2f}", "-i", f"{name}.mp4", "-frames:v", "1",
-             "-q:v", "3", f"{name}.jpg"], cwd=work)
+             "-strict", "unofficial", "-q:v", "3", f"{name}.jpg"], cwd=work)
         for ext in ("mp4", "jpg"):
             f = work / f"{name}.{ext}"
             if f.exists():
                 shutil.move(str(f), str(out_dir / f"{name}.{ext}"))
-        if default_cover and Path(default_cover).is_file():
-            shutil.copyfile(str(default_cover), str(out_dir / f"{name}.jpg"))
-        else:
-            _thumb_for_long(out_dir, name, clip, cover_t, src_w, src_h, out_w=1920, out_h=1080)
+        _thumb_for_long(out_dir, name, clip, cover_t, src_w, src_h, out_w=1920, out_h=1080)
         return {"file": f"{name}.mp4", "cover": f"{name}.jpg", "layout": "horizontal"}
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -374,12 +452,16 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     out_dir.mkdir(parents=True, exist_ok=True)
     start, end = clip["start"], clip["end"]
     is_16_9 = aspect == "16:9" or clip.get("format") == "16:9"
-    req_layout = "horizontal" if is_16_9 else clip.get("layout", "blur")
-    layout, fg_h, hook_y, cap_y = geometry(src_w, src_h, req_layout)
+    req_layout = "horizontal" if is_16_9 else clip.get("layout", "split_top")
+    split_ratio = clean_split_ratio(clip.get("split_ratio", 45))
+    split_fallback = clean_split_fallback(clip.get("split_fallback", "crop"))
+    layout, fg_h, hook_y, cap_y = geometry(src_w, src_h, req_layout, split_ratio=split_ratio)
     if is_16_9:
         fg_h = 1080
     face = clip.get("facecam")
-    if layout == "gameplay" and not (face and len(face) == 4):
+    if layout in SPLIT_LAYOUTS and not (face and len(face) == 4):
+        layout, fg_h, hook_y, cap_y = geometry(src_w, src_h, split_fallback)
+    elif layout == "gameplay" and not (face and len(face) == 4):
         layout, fg_h, hook_y, cap_y = geometry(src_w, src_h, "blur")  # no single webcam found (e.g. multi-cam or HUD): keep full 16:9 frame
     hook_y = _hook_y(layout, hook_y, face)
     if layout == "horizontal":
@@ -398,37 +480,69 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     work = Path(tempfile.mkdtemp(prefix="pk", dir=str(tbase) if tbase else None))
     try:
         res = _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, face=face, peak_t=clip.get("peak_t"),
-                         default_cover=default_cover, cover_first_frame=bool(cover_first_frame and not is_16_9))
+                         default_cover=default_cover, cover_first_frame=bool(cover_first_frame and not is_16_9),
+                         split_ratio=split_ratio, src_w=src_w, src_h=src_h,
+                         cold_open=bool(clip.get("cold_open", True) and is_16_9 and not ass),
+                         title=str(clip.get("hook") or clip.get("title") or ""))
         if is_16_9 or clip.get("clip_kind") == "long":
-            if default_cover and Path(default_cover).is_file():
-                shutil.copyfile(str(default_cover), str(out_dir / f"{name}.jpg"))
+            pt = clip.get("peak_t")
+            if pt is not None and start <= float(pt) <= end:
+                local_peak_t = max(0.0, min(max(0.0, (end - start) - 0.1), float(pt) - start))
             else:
-                pt = clip.get("peak_t")
-                if pt is not None and start <= float(pt) <= end:
-                    local_peak_t = max(0.0, min(max(0.0, (end - start) - 0.1), float(pt) - start))
-                else:
-                    local_peak_t = min(max(3.0, (end - start) * 0.35), (end - start) / 2)
-                out_w, out_h = (1920, 1080) if fg_h >= 1080 else (1280, 720)
-                _thumb_for_long(out_dir, name, clip, local_peak_t, src_w, src_h, out_w=out_w, out_h=out_h)
+                local_peak_t = min(max(3.0, (end - start) * 0.35), (end - start) / 2)
+            out_w, out_h = (1920, 1080) if fg_h >= 1080 else (1280, 720)
+            _thumb_for_long(out_dir, name, clip, local_peak_t, src_w, src_h, out_w=out_w, out_h=out_h)
         return res
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
 def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layout, fg_h, ass: str,
-               face=None, peak_t=None, default_cover: Path | None = None, cover_first_frame: bool = False) -> dict:
+               face=None, peak_t=None, default_cover: Path | None = None, cover_first_frame: bool = False,
+               split_ratio: int = 45, src_w: int = 0, src_h: int = 0, cold_open: bool = False,
+               title: str = "") -> dict:
+    filt = _filter(layout, fg_h, face, split_ratio=split_ratio, src_w=src_w, src_h=src_h)
     if ass:
         (work / f"{name}.ass").write_text(ass, encoding="utf-8")
         (work / "f").mkdir()
         for f in config.FONTS_DIR.glob("*.ttf"):
             shutil.copyfile(f, work / "f" / f.name)
-        fc = _filter(layout, fg_h, face) + f"[v0]ass={name}.ass:fontsdir=f[vm]"
+        fc = filt + f"[v0]ass={name}.ass:fontsdir=f[vm]"
     else:
-        fc = _filter(layout, fg_h, face) + "[v0]null[vm]"
-    enc_timeout = max(RENDER_SECONDS, int((end - start) * 2.5))
+        fc = filt + "[v0]null[vm]"
+    dur = max(0.1, float(end) - float(start))
+    enc_timeout = max(RENDER_SECONDS, int(dur * 2.5))
     has_dc = bool(default_cover and Path(default_cover).is_file())
+    pre_dur = 0.0
+    use_cold_open = (
+        cold_open and layout == "horizontal" and not ass and not (has_dc and cover_first_frame)
+        and dur >= 180.0 and peak_t is not None
+        and (float(start) + 25.0) <= float(peak_t) <= (float(end) - 10.0)
+    )
+    eff_cover = default_cover
+    if has_dc and layout != "horizontal":
+        try:
+            from . import covers
+            if peak_t is not None and float(start) <= float(peak_t) <= float(end):
+                raw_ss = float(peak_t)
+            else:
+                raw_ss = float(start) + min(max(2.0, dur * 0.4), max(0.2, dur - 0.5))
+            raw_cov = work / "raw_cov.jpg"
+            run(["ffmpeg", "-y", "-v", "error", "-ss", f"{raw_ss:.2f}", "-i", str(src), "-frames:v", "1", "-strict", "unofficial", "-q:v", "2", str(raw_cov)])
+            dyn_cov = work / "cover_c.jpg"
+            covers.compose_short_cover(
+                frame_path=raw_cov if raw_cov.is_file() else None,
+                out_jpg=dyn_cov,
+                title=title,
+                layout=layout,
+                facecam=face,
+            )
+            if dyn_cov.is_file():
+                eff_cover = dyn_cov
+        except Exception:  # noqa: BLE001
+            eff_cover = default_cover
     if has_dc and cover_first_frame:
-        shutil.copyfile(str(default_cover), str(work / "cover_ff.jpg"))
+        shutil.copyfile(str(eff_cover), str(work / "cover_ff.jpg"))
         fc_full = (
             fc + ";"
             f"[1:v]fps={config.OUT_FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[vc];"
@@ -436,25 +550,51 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
             "[0:a:0]loudnorm=I=-14:TP=-1.5:LRA=11,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[am];"
             "[vc][ac][vm][am]concat=n=2:v=1:a=1[v][a]"
         )
-        base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(src),
-                "-loop", "1", "-framerate", str(config.OUT_FPS), "-t", "0.12", "-i", "cover_ff.jpg",
-                "-f", "lavfi", "-t", "0.12", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+        base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{dur:.2f}", "-i", str(src),
+                "-loop", "1", "-framerate", str(config.OUT_FPS), "-t", "0.25", "-i", "cover_ff.jpg",
+                "-f", "lavfi", "-t", "0.25", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
                 "-filter_complex", fc_full, "-map", "[v]", "-map", "[a]",
                 "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", "-pix_fmt"]
+        _encode_cmd(work, base, f"{name}.mp4", enc_timeout)
+    elif use_cold_open:
+        # 5-second cold-open teaser from peak_t at 0:00 to lock early retention on long YouTube videos
+        pre_start = max(float(start) + 20.0, float(peak_t) - 1.5)
+        pre_dur = min(5.0, max(3.5, float(end) - pre_start - 1.0))
+        out_w, out_h = (1920, 1080) if fg_h >= 1080 else (1280, 720)
+        scale_h = f"fps={config.OUT_FPS},scale={out_w}:{out_h}:force_original_aspect_ratio=decrease,pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+        fc_co = (
+            f"[1:v]{scale_h}[vp];"
+            f"[0:v]{scale_h}[vb];"
+            f"[1:a:0]loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=out:st={max(0.1, pre_dur - 0.18):.2f}:d=0.18,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[ap];"
+            "[0:a:0]loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.12,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[ab];"
+            "[vp][ap][vb][ab]concat=n=2:v=1:a=1[v][a]"
+        )
+        base_co = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{dur:.2f}", "-i", str(src),
+                   "-ss", f"{pre_start:.2f}", "-t", f"{pre_dur:.2f}", "-i", str(src),
+                   "-filter_complex", fc_co, "-map", "[v]", "-map", "[a]",
+                   "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", "-pix_fmt"]
+        try:
+            _encode_cmd(work, base_co, f"{name}.mp4", enc_timeout)
+        except Exception:  # noqa: BLE001 - fall back to plain horizontal render if source audio/seek dislikes dual input
+            pre_dur = 0.0
+            base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{dur:.2f}", "-i", str(src),
+                    "-filter_complex", fc, "-map", "[vm]", "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+                    "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", "-pix_fmt"]
+            _encode_cmd(work, base, f"{name}.mp4", enc_timeout)
     else:
-        base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(src),
+        base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{dur:.2f}", "-i", str(src),
                 "-filter_complex", fc, "-map", "[vm]", "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
                 "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", "-pix_fmt"]
-    _encode_cmd(work, base, f"{name}.mp4", enc_timeout)
+        _encode_cmd(work, base, f"{name}.mp4", enc_timeout)
     if has_dc:
-        shutil.copyfile(str(default_cover), str(work / f"{name}.jpg"))
+        shutil.copyfile(str(eff_cover), str(work / f"{name}.jpg"))
     else:
         if peak_t is not None and start <= float(peak_t) <= end:
-            cover_t = max(0.0, min(max(0.0, (end - start) - 0.1), float(peak_t) - start))
+            cover_t = max(0.0, min(max(0.0, dur + pre_dur - 0.1), float(peak_t) - start + pre_dur))
         else:
-            cover_t = min(max(3.0, (end - start) * 0.35), (end - start) / 2) if layout == "horizontal" else min(1.2, (end - start) / 2)
+            cover_t = min(max(3.0, dur * 0.35), dur / 2) if layout == "horizontal" else min(1.2, dur / 2)
         run(["ffmpeg", "-y", "-v", "error", "-ss", f"{cover_t:.2f}", "-i", f"{name}.mp4", "-frames:v", "1",
-             "-q:v", "3", f"{name}.jpg"], cwd=work)
+             "-strict", "unofficial", "-q:v", "3", f"{name}.jpg"], cwd=work)
     for ext in ("mp4", "jpg", "ass"):
         f = work / f"{name}.{ext}"
         if f.exists():

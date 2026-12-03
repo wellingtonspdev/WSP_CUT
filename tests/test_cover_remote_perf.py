@@ -153,6 +153,28 @@ check("GET /api/remote HTTP 200", rem_resp.status_code, 200)
 rem_data = rem_resp.json()
 check("remote payload has active_url and svg", bool(rem_data.get("active_url")) and "<svg " in (rem_data.get("qr_svg") or ""))
 
+# Live config.PUBLIC_URL must beat a stale data/tunnel_url.txt, and ensure_live_tunnel must resync the file
+orig_pub_url = config.PUBLIC_URL
+orig_url_file = remote._URL_FILE
+try:
+    stale_file = Path(os.environ["PEAKCUT_DATA"]) / "tunnel_url.txt"
+    stale_file.write_text("https://stale-dead-tunnel.trycloudflare.com", encoding="utf-8")
+    remote._URL_FILE = stale_file
+    remote._tunnel_url = ""
+    config.PUBLIC_URL = "https://fresh-live-tunnel.trycloudflare.com"
+    live_rem = remote.info("auto")
+    check("remote.info prefers live config.PUBLIC_URL over stale tunnel_url.txt",
+          live_rem.get("tunnel_url"), "https://fresh-live-tunnel.trycloudflare.com/app")
+    with patch.object(remote, "tunnel_alive", return_value=True):
+        got_u = remote.ensure_live_tunnel()
+    check("ensure_live_tunnel syncs tunnel_url.txt when live tunnel already running",
+          (got_u, stale_file.read_text(encoding="utf-8").strip()),
+          ("https://fresh-live-tunnel.trycloudflare.com", "https://fresh-live-tunnel.trycloudflare.com"))
+finally:
+    config.PUBLIC_URL = orig_pub_url
+    remote._URL_FILE = orig_url_file
+    remote._tunnel_url = ""
+
 sample_url = "https://responded-wax-thirty-carries.trycloudflare.com/app"
 mat = remote.qr_matrix(sample_url)
 sz = len(mat)
@@ -174,6 +196,7 @@ check("web/index.html includes Cover UI functions", all(k in html for k in ("ren
 check("web/index.html includes Remote QR modal & API hook", "openRemoteDlg" in html and "/api/remote" in html)
 check("web/index.html includes DOM anti-lag guards", "content-visibility" in html and "S.jobsLimit" in html)
 check("web/index.html includes Queue Control UI hooks", all(k in html for k in ("openQueueCtrlDlg", "/api/queue/config", "/api/queue/boost", "qpreset")))
+check("web/index.html includes Voice Assistant & YT Warning UI hooks", all(k in html for k in ("vchat-panel", "/api/assistant/ask", "/api/assistant/audio", "/api/youtube/check-warnings", "ytwarnfilter")))
 
 import re as _re  # noqa: E402
 scripts = _re.findall(r"<script[^>]*>(.*?)</script>", html, _re.DOTALL)
@@ -230,6 +253,102 @@ with ctx.as_user(UID):
 
 ascii_js = (ROOT / "web" / "gradient-ascii.js").read_text(encoding="utf-8")
 check("web/gradient-ascii.js caps FPS and DPR to save GPU", "fps = 24" in ascii_js and "minStep = 1000 / (s.fps || 24)" in ascii_js and "1.25" in ascii_js)
+
+# ------------------------------------------------------------------ 6. Voice AI Roster, Thumb Unlock, YT Warnings, Tutorial Hunt & Assistant
+from studio import ai as _ai, assistant as _assistant, brain as _brain, live as _live, thumbs as _thumbs  # noqa: E402
+
+check("OPENROUTER_FREE_VOICE starts with live-probed fast high-context free models",
+      tuple(_ai.OPENROUTER_FREE_VOICE[:3]),
+      (
+          "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "baidu/ernie-5.5-flash-preview:free",
+          "nvidia/nemotron-3-ultra-550b-a55b:free",
+      ))
+with patch.object(_ai, "current", return_value={"provider": "openrouter", "key": "k-or", "base_url": "", "models": [_ai.OPENROUTER_FREE_HEAVY[0]]}), patch.object(_ai, "fallback", return_value={"provider": "", "key": "", "base_url": "", "models": [], "ready": False}):
+    v_targets = _ai.targets(purpose="voice")
+    check("targets(purpose='voice') on OpenRouter uses voice roster",
+          (bool(v_targets), v_targets[0][1] if v_targets else ""),
+          (True, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"))
+
+check("brain.CATEGORIES includes tutorial, glitch, mission", all(k in _brain.CATEGORIES for k in ("tutorial", "glitch", "mission")))
+check("creators.NUMERIC long video supports up to 30 min missions (1800s)", creators.NUMERIC["long_max_len"], (600, 1800))
+
+# Tutorial / Glitch calm cue detection in live.Session._triggers
+_sess = _live.Session.__new__(_live.Session)
+_sess.last_said = -999
+_sess.said = None
+_sess.settings = {"trigger_words": ""}
+_sess._triggers([{"w": "olha", "s": 10.0}, {"w": "como", "s": 10.4}, {"w": "pegar", "s": 10.8}, {"w": "essa", "s": 11.1}, {"w": "arma", "s": 11.4}])
+check("live._triggers detects calm tutorial cue 'como pegar'", bool(_sess.said and "como pegar" in _sess.said.get("why", "")))
+
+# _try_ai_thumb unlocks Gemini image generation even when primary AI provider is openrouter
+with patch.object(_ai, "_cfg_for", return_value={"provider": "gemini", "key": "gem-test-key", "base_url": ""}), patch("studio.thumbs.httpx.post") as mock_post:
+    import base64 as _b64
+    raw_in = _png_bytes(320, 180, (120, 40, 220))
+    fake_b64 = _b64.b64encode(raw_in).decode("ascii")
+    mock_post.return_value.status_code = 200
+    mock_post.return_value.json.return_value = {"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": fake_b64}}]}}]}
+    ai_img_bytes = _thumbs._try_ai_thumb(raw_in, "Glitch Secreto GTA")
+    check("thumbs._try_ai_thumb runs under openrouter when Gemini key exists", bool(ai_img_bytes) and len(ai_img_bytes) > 50)
+
+# YouTube inspect + check-warnings route
+with ctx.as_user(UID):
+    accounts._put({"id": "yt_w1", "user": UID, "platform": "youtube", "name": "Canal YT Teste", "refresh_token": "rt", "added": _t.time()})
+    posting._posts.append({
+        "id": "ytp1", "user": UID, "job": "qj1", "clip": "qs0", "creator": cid, "account": "yt_w1",
+        "account_name": "Canal YT Teste", "platform": "youtube", "status": "posted",
+        "posted_at": _t.time() - 60, "due_at": _t.time() - 60, "remote_id": "YTVID123",
+        "url": "https://youtube.com/watch?v=YTVID123", "title": "Guia Raro", "format": "16:9",
+    })
+    yt_mock_resp = type("R", (), {
+        "status_code": 200,
+        "text": "",
+        "raise_for_status": lambda self: None,
+        "json": lambda self: {
+            "items": [{
+                "id": "YTVID123",
+                "statistics": {"viewCount": "4321", "likeCount": "199", "commentCount": "12"},
+                "status": {"privacyStatus": "public", "uploadStatus": "processed", "rejectionReason": ""},
+                "contentDetails": {"licensedContent": True, "regionRestriction": {"blocked": ["BR", "US"]}, "contentRating": {}},
+            }]
+        },
+    })()
+    with patch("studio.accounts._yt_token", return_value="tok"), patch("studio.accounts.httpx.get", return_value=yt_mock_resp):
+        chk_r = c.post("/api/youtube/check-warnings", json={}, headers=ORIGIN)
+    check("POST /api/youtube/check-warnings detects region block + Content ID + likes",
+          (chk_r.status_code, chk_r.json().get("warnings"), posting._posts[-1].get("likes"), "Bloqueado no BR" in (posting._posts[-1].get("yt_warning") or "")),
+          (200, 1, 199, True))
+    accounts.remove("yt_w1")
+
+# Assistant snapshot + ask (fast-path & AI path)
+snap_r = c.get("/api/assistant/snapshot")
+check("GET /api/assistant/snapshot returns live/queue/youtube/server health",
+      snap_r.status_code == 200 and all(k in snap_r.json() for k in ("generation", "queue", "youtube", "system")))
+
+ask_fast = c.post("/api/assistant/ask", json={"question": "Tem algum aviso no YouTube?"}, headers=ORIGIN)
+check("POST /api/assistant/ask fast-path reports YouTube warning",
+      ask_fast.status_code == 200 and "aviso" in (ask_fast.json().get("reply") or "").lower() and bool(ask_fast.json().get("speech")))
+
+with patch("studio.assistant.brain.ask_ai", return_value=({"reply": "Resumo OK.", "speech": "Sistema saudável e em dia."}, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", (120, 35))):
+    ask_ai_r = c.post("/api/assistant/ask", json={"question": "Qual o melhor título publicado?", "force_ai": True}, headers=ORIGIN)
+check("POST /api/assistant/ask force_ai uses voice AI and returns speech",
+      (ask_ai_r.status_code, ask_ai_r.json().get("speech"), ask_ai_r.json().get("model")),
+      (200, "Sistema saudável e em dia.", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"))
+
+# Voice upload route POST /api/assistant/audio must work without transcribe(..., lang=...) TypeError
+import wave as _wave  # noqa: E402
+_wav_buf = io.BytesIO()
+with _wave.open(_wav_buf, "wb") as _wf:
+    _wf.setnchannels(1); _wf.setsampwidth(2); _wf.setframerate(16000)
+    _wf.writeframes((b"\x00\x00") * 4000)
+with patch("studio.assistant.transcribe.transcribe", return_value=[{"w": "Como", "s": 0.0, "e": 0.2}, {"w": "está", "s": 0.2, "e": 0.4}, {"w": "a", "s": 0.4, "e": 0.5}, {"w": "fila?", "s": 0.5, "e": 0.8}]) as mock_stt:
+    aud_r = c.post("/api/assistant/audio", files={"file": ("voice.wav", _wav_buf.getvalue(), "audio/wav")}, data={"history": "[]"}, headers=ORIGIN)
+check("POST /api/assistant/audio transcribes and answers without keyword errors",
+      (aud_r.status_code, aud_r.json().get("transcript"), mock_stt.call_args.kwargs == {}),
+      (200, "Como está a fila?", True))
+
+with ctx.as_user(UID):
+    posting._posts.clear()
 
 shutil.rmtree(os.environ["PEAKCUT_DATA"], ignore_errors=True)
 sys.exit(1 if fails else 0)
