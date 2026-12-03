@@ -8,5 +8,6 @@ sherpa-onnx==2.0.1
 soundfile==0.14.0
 SQLAlchemy==2.0.57
 uvicorn==0.54.0
+websockets>=13.1,<16
 yt-dlp==2026.10.21
 pillow==11.3.0

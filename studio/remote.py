@@ -348,21 +348,123 @@ def _read_saved_tunnel() -> str:
 
 
 def _find_cloudflared() -> str:
+    bin_name = "cloudflared.exe" if os.name == "nt" else "cloudflared"
+    for cand in (config.BUNDLED_BIN_DIR / bin_name, config.APP_DIR / "bin" / bin_name, config.BUNDLE_DIR / "bin" / bin_name):
+        if cand.is_file():
+            return str(cand)
     exe = shutil.which("cloudflared")
     if exe:
         return exe
-    cand = Path.home() / ".gemini" / "antigravity" / "bin" / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
+    cand = Path.home() / ".gemini" / "antigravity" / "bin" / bin_name
     if cand.is_file():
         return str(cand)
     return ""
 
 
-def start_tunnel(timeout_sec: float = 12.0) -> str:
-    """Launch a Cloudflare Quick Tunnel to local port if none active, save URL, and update config.PUBLIC_URL."""
+_last_probe = {"url": "", "ok": False, "at": 0.0}
+
+
+def _persist_public_url(url: str):
+    """Save active tunnel URL to data/tunnel_url.txt, runtime config, and .env (if present)."""
+    u = str(url or "").rstrip("/")
+    if not u.startswith("https://"):
+        return
+    try:
+        _URL_FILE.write_text(u, encoding="utf-8")
+    except OSError:
+        pass
+    config.PUBLIC_URL = u
+    config.HTTPS = True
+    try:
+        env_path = (config.DATA_DIR / ".env") if config.FROZEN else (config.ROOT / ".env")
+        if env_path.is_file():
+            lines = env_path.read_text(encoding="utf-8").splitlines()
+            out, replaced = [], False
+            for ln in lines:
+                if re.match(r"^\s*PEAKCUT_PUBLIC_URL\s*=", ln):
+                    out.append(f"PEAKCUT_PUBLIC_URL={u}")
+                    replaced = True
+                else:
+                    out.append(ln)
+            if not replaced:
+                out.append(f"PEAKCUT_PUBLIC_URL={u}")
+            env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def tunnel_alive(url: str | None = None, timeout_sec: float = 4.0, *, use_cache: bool = True) -> bool:
+    """Verify whether a public HTTPS tunnel responds 200 on /healthz."""
+    target = str(url or config.PUBLIC_URL or "").rstrip("/")
+    if not target.startswith("https://"):
+        return False
+    now = time.time()
+    if use_cache and _last_probe["url"] == target and now - _last_probe["at"] < 45.0:
+        return bool(_last_probe["ok"])
+    ok = False
+    try:
+        import httpx as _httpx
+        r = _httpx.get(target + "/healthz", timeout=timeout_sec)
+        ok = r.status_code == 200
+    except Exception:  # noqa: BLE001
+        ok = False
+    _last_probe.update(url=target, ok=ok, at=now)
+    return ok
+
+
+def _stop_stale_cloudflared():
+    """Terminate managed or orphaned cloudflared quick-tunnel processes for this port before relaunch."""
+    global _tunnel_proc, _tunnel_url
+    if _tunnel_proc is not None:
+        try:
+            _tunnel_proc.terminate()
+            _tunnel_proc.wait(timeout=3)
+        except Exception:  # noqa: BLE001
+            try:
+                _tunnel_proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        _tunnel_proc = None
+    _tunnel_url = ""
+    if os.name == "nt":
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            target = f"127.0.0.1:{config.PORT}"
+            ps = (
+                "Get-CimInstance Win32_Process -Filter \"Name='cloudflared.exe'\" "
+                f"| Where-Object {{ $_.CommandLine -and $_.CommandLine -like '*{target}*' }} "
+                "| ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+            )
+            subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", ps],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=6,
+                creationflags=flags,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _active_tunnel_url() -> str:
+    """Return the active public HTTPS tunnel URL, preferring live runtime/config over stale tunnel_url.txt."""
+    if _tunnel_url and (_tunnel_proc is None or _tunnel_proc.poll() is None):
+        return _tunnel_url.rstrip("/")
+    pub = str(config.PUBLIC_URL or "").rstrip("/")
+    is_local_pub = any(h in pub.lower() for h in ("127.0.0.1", "localhost", "::1"))
+    if pub.startswith("https://") and not is_local_pub:
+        return pub
+    return _read_saved_tunnel().rstrip("/")
+
+
+def start_tunnel(timeout_sec: float = 12.0, *, force: bool = False) -> str:
+    """Launch a Cloudflare Quick Tunnel to local port, persist URL, and update config.PUBLIC_URL."""
     global _tunnel_proc, _tunnel_url
     with _lock:
-        if _tunnel_proc and _tunnel_proc.poll() is None and _tunnel_url:
+        if not force and _tunnel_proc and _tunnel_proc.poll() is None and _tunnel_url:
             return _tunnel_url
+        if force:
+            _stop_stale_cloudflared()
         bin_path = _find_cloudflared()
         if not bin_path:
             raise RuntimeError("cloudflared não encontrado neste computador.")
@@ -385,16 +487,11 @@ def start_tunnel(timeout_sec: float = 12.0) -> str:
             return
         for line in proc.stdout:
             m = _TRYCF_RE.search(line)
-            if m and not _tunnel_url:
+            if m and not found:
                 u = m.group(0).rstrip("/")
                 _tunnel_url = u
                 found.append(u)
-                try:
-                    _URL_FILE.write_text(u, encoding="utf-8")
-                except OSError:
-                    pass
-                config.PUBLIC_URL = u
-                config.HTTPS = True
+                _persist_public_url(u)
 
     threading.Thread(target=_reader, daemon=True).start()
     deadline = time.time() + timeout_sec
@@ -407,12 +504,26 @@ def start_tunnel(timeout_sec: float = 12.0) -> str:
     return found[0]
 
 
+def ensure_live_tunnel(timeout_sec: float = 15.0) -> str:
+    """Ensure a reachable HTTPS quick tunnel exists; auto-restart cloudflared if DNS/edge expired."""
+    cur = _active_tunnel_url()
+    if cur.startswith("https://") and ".trycloudflare.com" not in cur.lower():
+        _persist_public_url(cur)
+        return cur
+    if cur.startswith("https://") and tunnel_alive(cur, use_cache=False):
+        _persist_public_url(cur)
+        return cur
+    new_url = start_tunnel(timeout_sec=timeout_sec, force=True)
+    # Wait briefly for Cloudflare quick-tunnel DNS propagation
+    for _ in range(12):
+        if tunnel_alive(new_url, timeout_sec=3.0, use_cache=False):
+            return new_url
+        time.sleep(1.0)
+    return new_url
+
+
 def info(mode: str = "auto") -> dict:
-    pub = config.PUBLIC_URL.rstrip("/")
-    is_local_pub = any(h in pub.lower() for h in ("127.0.0.1", "localhost", "::1"))
-    tunnel = _read_saved_tunnel() or ("" if is_local_pub else pub)
-    if not tunnel and not is_local_pub:
-        tunnel = pub
+    tunnel = _active_tunnel_url()
     lan_ip = _lan_ip()
     lan_url = f"http://{lan_ip}:{config.PORT}/app" if lan_ip else ""
     local_url = f"http://127.0.0.1:{config.PORT}/app"

@@ -111,6 +111,22 @@ admin_log = sa.Table(                                                         # 
     sa.Column("detail", sa.String(300), nullable=False, server_default=""),
 )
 
+voice_audit = sa.Table(                                                       # sanitized audit trail of voice assistant operations (no raw audio or secrets)
+    "voice_audit", meta,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("t", sa.Float, nullable=False),
+    sa.Column("user_id", sa.String(40), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    sa.Column("session_id", sa.String(64), nullable=False, server_default=""),
+    sa.Column("tool", sa.String(64), nullable=False),
+    sa.Column("risk_level", sa.String(20), nullable=False, server_default="READ"),      # READ | WRITE_LOW | WRITE_SENSITIVE | DENIED
+    sa.Column("args_sanitized", sa.Text, nullable=False, server_default="{}"),
+    sa.Column("confirmed_by", sa.String(24), nullable=False, server_default="auto"),    # auto | voice | ui_click | none
+    sa.Column("status", sa.String(24), nullable=False, server_default="ok"),            # ok | pending | denied | expired | cancelled | error
+    sa.Column("latency_ms", sa.Float, nullable=False, server_default="0"),
+    sa.Column("error_code", sa.String(80), nullable=False, server_default=""),
+    sa.Index("voice_audit_user_t", "user_id", "t"),
+)
+
 
 def init():
     meta.create_all(engine)

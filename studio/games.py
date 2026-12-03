@@ -99,18 +99,86 @@ def tags_of(game: str | None) -> list[str]:
 
 _MECHANICS_HINTS = {
     "Grand Theft Auto VI": (
-        "Prioritize new/exotic GTA 6 mechanics and details: realistic physics, water/weather/destruction, "
-        "wildlife encounters, smart NPC/police AI reactions, in-game phone/social media, weapon wheel, "
-        "vehicle damage, minigames, Vice City secrets/easter eggs, funny bugs, and complete story missions."
+        "Prioritize GTA 6 COMPLETE Easter Eggs & secrets (clue/location -> activation -> full reveal -> reaction: UFOs/aliens, secret rooms, Rockstar references, Vice City mysteries), "
+        "tutorials, glitches/exploits, how to unlock rare weapons/secret cars/money farms, "
+        "new/exotic mechanics (realistic physics, water/weather/destruction, smart NPC/police AI reactions, weapon wheel, "
+        "vehicle damage), funny bugs, and complete missions from start to finish."
     ),
 }
 
+_IRL_TITLE_RE = re.compile(
+    r"(?i)\b(?:casando|casamento|pre[- ]?wed(?:ding)?|conversando\s+com\s+o\s+chat|"
+    r"vlog|anivers[aá]rio|churrasco|cozinhando|unboxing|viajando|academia|festa\s+de\s+casamento|"
+    r"noivado|batizado|formatura)\b"
+)
+
+_GAME_DOMAIN_CUES = {
+    "Grand Theft Auto VI": (
+        "gta", "vice city", "leonida", "rockstar", "jason", "lucia", "missao", "missoes",
+        "policia", "tiroteio", "easter egg", "pay n spray", "npc", "gameplay", "controle",
+        "mapa", "personagem", "garagem", "assalto", "jogo", "jogando", "game", "glitch",
+    ),
+}
+
+_GENERIC_GAMING_CUES = (
+    "jogo", "jogando", "game", "gameplay", "missao", "mapa", "boss", "chefe", "arma",
+    "skin", "servidor", "lobby", "rank", "fps", "controle", "teclado", "easter egg", "glitch", "npc",
+)
+
+
+def _fold_ascii(s: str) -> str:
+    import unicodedata
+    return "".join(ch for ch in unicodedata.normalize("NFD", str(s or "")) if not unicodedata.combining(ch))
+
+
+def is_off_topic(configured_game: str | None, title: str = "", transcript: str = "") -> tuple[bool, str]:
+    """Return (True, reason) when a stream/video clearly does NOT match the creator's configured game.
+
+    Protects gaming channels from labelling IRL/wedding/vlog streams or different games as the configured game.
+    """
+    cfg = name_of(configured_game)
+    if not cfg:
+        return False, ""
+    title_str = str(title or "").strip()
+    tx_str = str(transcript or "").strip()
+
+    # 1. If the title explicitly names the configured game, it is on-topic.
+    title_game, _ = detect(title_str)
+    if title_game and title_game == cfg:
+        return False, ""
+    # 2. If the title explicitly names a DIFFERENT known game, it is off-topic.
+    if title_game and title_game != cfg:
+        return True, f"Título menciona outro jogo ({title_game}) em vez de {cfg}"
+
+    folded_title = _fold_ascii(title_str).lower()
+    folded_tx = _fold_ascii(tx_str).lower()
+    tx_game, _ = detect(tx_str) if tx_str else (None, [])
+    if tx_game and tx_game == cfg:
+        return False, ""
+
+    cues = _GAME_DOMAIN_CUES.get(cfg, _GENERIC_GAMING_CUES)
+    cue_hits = sum(1 for kw in cues if re.search(r"(?:^|[^a-z0-9])" + re.escape(kw) + r"(?:[^a-z0-9]|$)", folded_tx))
+
+    # 3. Strong IRL / non-gaming title (e.g., "TÔ CASANDO CHATTTT!!!!") with zero strong game cues
+    if _IRL_TITLE_RE.search(title_str) or _IRL_TITLE_RE.search(folded_title):
+        if cue_hits < 2:
+            return True, f"Título IRL/fora do nicho sem sinais de {cfg}"
+
+    # 4. Substantial transcript (>= 400 chars) with zero gaming cues AND title doesn't mention any game
+    if len(folded_tx) >= 400 and cue_hits == 0:
+        if tx_game and tx_game != cfg:
+            return True, f"Transcrição menciona {tx_game} em vez de {cfg}"
+        return True, f"Transcrição sem sinais de {cfg} ou gameplay"
+
+    return False, ""
+
 
 def mechanics_hint(game: str | None) -> str:
-    """Extra focus hint for discovering exciting mechanics, secrets, and exotic interactions in this game."""
+    """Extra focus hint for discovering exciting mechanics, tutorials, glitches, secrets, and missions."""
     name = name_of(game)
     return _MECHANICS_HINTS.get(
         name,
-        "Prioritize new, surprising, funny, or exotic game mechanics, hidden details, easter eggs, "
-        "weird physics/AI reactions, and moments where the streamer says 'look at this' or tests what the game lets you do.",
+        "Prioritize COMPLETE Easter Eggs & hidden secrets (clue -> activation -> full reveal -> reaction), "
+        "step-by-step tutorials, glitches, rare weapon/car/item guides, money/farm tricks, "
+        "new/surprising mechanics, weird physics/AI reactions, and moments where the streamer teaches a trick or completes a full mission.",
     )

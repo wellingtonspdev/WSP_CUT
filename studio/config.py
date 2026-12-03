@@ -3,20 +3,50 @@ on a laptop and on a server. Nothing here is specific to one machine."""
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+APP_NAME = "ViceCut"
+APP_VERSION = "1.0.0"
+FROZEN = bool(getattr(sys, "frozen", False))
+BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)).resolve()
+APP_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent.parent
+ROOT = BUNDLE_DIR if FROZEN else Path(__file__).resolve().parent.parent
+WEB_DIR = ROOT / "web"
+
+
+def _bundled_bin_dir() -> Path:
+    for cand in (APP_DIR / "bin", BUNDLE_DIR / "bin", ROOT / "bin"):
+        if cand.is_dir():
+            return cand
+    return APP_DIR / "bin"
+
+
+BUNDLED_BIN_DIR = _bundled_bin_dir()
+if BUNDLED_BIN_DIR.is_dir():
+    _cur_path = os.environ.get("PATH", "")
+    _bstr = str(BUNDLED_BIN_DIR)
+    if _bstr not in _cur_path.split(os.pathsep):
+        os.environ["PATH"] = _bstr + os.pathsep + _cur_path
+
+
+def default_data_dir() -> Path:
+    if FROZEN:
+        base = os.environ.get("LOCALAPPDATA") if sys.platform == "win32" else ""
+        return (Path(base) if base else Path.home()) / "ViceCutData"
+    return ROOT / "data"
 
 
 def _load_dotenv():
-    f = ROOT / ".env"
-    if not f.exists():
-        return
-    for line in f.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    candidates = [default_data_dir() / ".env", APP_DIR / ".env"] if FROZEN else [ROOT / ".env"]
+    for f in candidates:
+        if not f.exists():
+            continue
+        for line in f.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
 _load_dotenv()
@@ -54,7 +84,7 @@ def _read_secret(var: str, file_var: str, pattern: str) -> str:
 # ---------------------------------------------------------------- where things live
 # Everything PeakCut keeps is in one folder. Which one: PEAKCUT_DATA in .env if it is set; otherwise the folder the
 # owner chose in Settings, Storage (kept in storage.json); otherwise "data" inside PeakCut's own folder.
-STORAGE_FILE = Path(env("PEAKCUT_STORAGE_FILE") or ROOT / "storage.json")
+STORAGE_FILE = Path(env("PEAKCUT_STORAGE_FILE") or (default_data_dir() / "storage.json" if FROZEN else ROOT / "storage.json"))
 
 
 def _move_folder(old: Path, new: Path) -> bool:
@@ -102,7 +132,7 @@ def _data_folder():
     except (OSError, ValueError):
         chosen = {}
     if not chosen.get("path"):
-        return ROOT / "data", "default"
+        return default_data_dir(), "default"
     new = Path(chosen["path"])
     try:
         new.mkdir(parents=True, exist_ok=True)
@@ -256,3 +286,14 @@ def _read_google_client() -> tuple:
 # ---------------------------------------------------------------- video
 MAX_SOURCE_HEIGHT = 1080
 OUT_W, OUT_H, OUT_FPS = 1080, 1920, 30
+
+# ---------------------------------------------------------------- Pipecat voice assistant service
+VOICE_ENABLED = env("PEAKCUT_VOICE_ENABLED", "0") == "1"
+VOICE_WRITE_TOOLS = env("PEAKCUT_VOICE_WRITE_TOOLS", "1") != "0"
+VOICE_URL = (env("PEAKCUT_VOICE_URL") or "http://127.0.0.1:8770").rstrip("/")
+VOICE_MAX_SESSIONS = max(1, int(env("PEAKCUT_VOICE_MAX_SESSIONS", "4")))
+VOICE_AUDIT_RETENTION_DAYS = max(1, int(env("PEAKCUT_VOICE_AUDIT_RETENTION_DAYS", "90")))
+
+
+def voice_internal_token() -> str:
+    return _secret("PEAKCUT_VOICE_INTERNAL_TOKEN", "PEAKCUT_VOICE_INTERNAL_TOKEN_FILE", r"\S{16,}")

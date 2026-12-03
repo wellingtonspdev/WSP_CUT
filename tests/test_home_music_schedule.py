@@ -142,32 +142,34 @@ with ctx.as_user(u.id):
             ig_periods[pk] = ig_periods.get(pk, 0) + 1
         check("shorts capped at max 3 per 6h period", all(cnt <= 3 for cnt in ig_periods.values()) and len(ig_periods) >= 3)
 
-        # Long 16:9 does not consume Shorts/Reels period slots on YouTube
-        posting._posts.clear()
-        for k in range(4):
-            sc = {"id": f"ys{k}", "format": "9:16", "start": 0.0, "end": 30.0, "score": 85, "title": f"YS{k}", "status": "done"}
-            j["clips"].append(sc)
-            posting.enqueue(j, sc, ["yt_h"])
-        # Now enqueue a clean 16:9 long video on YouTube: should rebalance first without blocking shorts cap
-        clean_long = {"id": "cl1", "clip_kind": "long", "format": "16:9", "has_music": False,
-                      "start": 0.0, "end": 700.0, "score": 95, "title": "Limpo Longo", "status": "done"}
-        j["clips"].append(clean_long)
-        posting.enqueue(j, clean_long, ["yt_h"])
-        yt_sorted = sorted(posting._posts, key=lambda x: x["due_at"])
-        check("clean long video placed first on YouTube", yt_sorted[0]["clip"], "cl1")
+        # Long 16:9 does not consume Shorts/Reels period slots on YouTube (pinned to midday so Day 1 has room at any wall-clock hour)
+        fake_noon = time.mktime((*time.localtime()[:3], 12, 0, 0, 0, 0, -1))
+        with patch.object(posting.time, "time", return_value=fake_noon):
+            posting._posts.clear()
+            for k in range(4):
+                sc = {"id": f"ys{k}", "format": "9:16", "start": 0.0, "end": 30.0, "score": 85, "title": f"YS{k}", "status": "done"}
+                j["clips"].append(sc)
+                posting.enqueue(j, sc, ["yt_h"])
+            # Now enqueue a clean 16:9 long video on YouTube: should rebalance first without blocking shorts cap
+            clean_long = {"id": "cl1", "clip_kind": "long", "format": "16:9", "has_music": False,
+                          "start": 0.0, "end": 700.0, "score": 95, "title": "Limpo Longo", "status": "done"}
+            j["clips"].append(clean_long)
+            posting.enqueue(j, clean_long, ["yt_h"])
+            yt_sorted = sorted(posting._posts, key=lambda x: x["due_at"])
+            check("clean long video placed first on YouTube", yt_sorted[0]["clip"], "cl1")
 
-        # Enqueue 3 more long videos (total 4 longs + 4 shorts): Day 1 must cap longs at 2 and still schedule shorts on Day 1
-        for k in range(2, 5):
-            cl_k = {"id": f"cl{k}", "clip_kind": "long", "format": "16:9", "has_music": False,
-                    "start": 0.0, "end": 700.0, "score": 92, "title": f"Longo {k}", "status": "done"}
-            j["clips"].append(cl_k)
-            posting.enqueue(j, cl_k, ["yt_h"])
-        yt_sorted2 = sorted(posting._posts, key=lambda x: x["due_at"])
-        first_day = posting._day(yt_sorted2[0]["due_at"])
-        day1_longs = [p for p in yt_sorted2 if posting._day(p["due_at"]) == first_day and p.get("format") == "16:9"]
-        day1_shorts = [p for p in yt_sorted2 if posting._day(p["due_at"]) == first_day and p.get("format") != "16:9"]
-        check("YouTube caps long 16:9 videos at max 2 per day and interleaves shorts on Day 1",
-              len(day1_longs) <= 2 and len(day1_shorts) >= 1)
+            # Enqueue 3 more long videos (total 4 longs + 4 shorts): Day 1 must cap longs at 2 and still schedule shorts on Day 1
+            for k in range(2, 5):
+                cl_k = {"id": f"cl{k}", "clip_kind": "long", "format": "16:9", "has_music": False,
+                        "start": 0.0, "end": 700.0, "score": 92, "title": f"Longo {k}", "status": "done"}
+                j["clips"].append(cl_k)
+                posting.enqueue(j, cl_k, ["yt_h"])
+            yt_sorted2 = sorted(posting._posts, key=lambda x: x["due_at"])
+            first_day = posting._day(yt_sorted2[0]["due_at"])
+            day1_longs = [p for p in yt_sorted2 if posting._day(p["due_at"]) == first_day and p.get("format") == "16:9"]
+            day1_shorts = [p for p in yt_sorted2 if posting._day(p["due_at"]) == first_day and p.get("format") != "16:9"]
+            check("YouTube caps long 16:9 videos at max 2 per day and interleaves shorts on Day 1",
+                  len(day1_longs) <= 2 and len(day1_shorts) >= 1)
 
         # Per-platform pause runtime check
         accounts.save_settings({"paused": False, "paused_platforms": ["youtube"]})

@@ -54,6 +54,7 @@ def main() -> int:
     env = {**os.environ, **tmp_env, "PEAKCUT_DATA": str(data), "PEAKCUT_PORT": str(PORT), "PEAKCUT_PUBLIC_URL": BASE,
            "PEAKCUT_HOST": "127.0.0.1", "PEAKCUT_AUTO_RELOAD": "0", "DATABASE_URL": "",
            "PEAKCUT_ACCOUNTS": "1", "PEAKCUT_FETCH_MODEL": "0", "PEAKCUT_UPDATE_CHECK": "0",                   # these tests are about people signing in; tests/test_local.py covers the default
+           "PEAKCUT_VOICE_ENABLED": "0", "PEAKCUT_VOICE_URL": "", "PEAKCUT_VOICE_INTERNAL_TOKEN": "",
            # nothing outside this machine is contacted: no AI, no email, no Google sign-in
            "PEAKCUT_SMTP_HOST": "", "PEAKCUT_VERIFY_EMAIL": "1",   # the tests cover the confirm-your-email rule
            "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_CLIENT_FILE": "", "PYTHONUNBUFFERED": "1",
@@ -104,7 +105,12 @@ def main() -> int:
                 ("long videos, derived Shorts and magnetic thumbnails", ["tests/test_long_videos.py"]),
                 ("long video series", ["tests/test_long_series.py"]),
                 ("Home PT-BR, platform pause, 3-per-period cap and >5s music guard", ["tests/test_home_music_schedule.py"]),
-                ("default covers, offline remote QR, light mode, mobile dock and perf", ["tests/test_cover_remote_perf.py"])]
+                ("default covers, offline remote QR, light mode, mobile dock and perf", ["tests/test_cover_remote_perf.py"]),
+                ("Pipecat voice gateway, security boundaries, and WS bridge", ["tests/test_voice_gateway.py", BASE]),
+                ("Pipecat voice M6 confirmations, write authorization, rate limits and LGPD audit", ["tests/test_voice_security.py", BASE]),
+                ("posting calendar, runway forecast, pacing simulator and hype mode", ["tests/test_calendar.py", BASE]),
+                ("ViceCut desktop packaging, setup wizard and Windows autostart", ["tests/test_desktop.py"]),
+                ("narrative cohesion, Editor Pass, Long-First derivation and overlap dedupe", ["tests/test_cohesion.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")

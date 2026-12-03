@@ -245,6 +245,52 @@ q = parse_qs(loc.query)
 check("Instagram Unified OAuth redirects to facebook.com with config_id", (loc.netloc, q.get("config_id", [None])[0]), ("www.facebook.com", "cfg_999"))
 check("Instagram Unified OAuth callback connects @viceloop.ig", "connected=instagram" in back.headers["location"])
 
+# Verify 2207077 automatic fallback to resumable upload + dead trycloudflare auto-heal
+from studio import remote as _remote
+fb_220_calls = []
+def _fb220_get(url, params=None, headers=None, timeout=None):
+    fb_220_calls.append(("GET", url))
+    if url == "https://graph.facebook.com/v21.0/fb_badurl":
+        return R(200, {"status_code": "ERROR", "status": "Error: Media upload has failed with error code 2207077"})
+    if url == "https://graph.facebook.com/v21.0/fb_resumable":
+        return R(200, {"status_code": "FINISHED"})
+    if url == "https://graph.facebook.com/v21.0/fb_media2":
+        return R(200, {"permalink": "https://www.instagram.com/reel/fb_res/"})
+    return _fb_get(url, params=params, headers=headers, timeout=timeout)
+
+def _fb220_post(url, data=None, json=None, headers=None, params=None, timeout=None, content=None):
+    fb_220_calls.append(("POST", url, data))
+    if url == "https://graph.facebook.com/v21.0/17841999/media":
+        if (data or {}).get("upload_type") == "resumable":
+            return R(200, {"id": "fb_resumable", "uri": "https://rupload.facebook.com/ig-api-upload/v21.0/fb_resumable"})
+        return R(200, {"id": "fb_badurl"})
+    if url == "https://rupload.facebook.com/ig-api-upload/v21.0/fb_resumable":
+        return R(200, {"success": True})
+    if url == "https://graph.facebook.com/v21.0/17841999/media_publish":
+        return R(200, {"id": "fb_media2"})
+    return _fb_post(url, data=data, json=json, headers=headers, params=params, timeout=timeout, content=content)
+
+accounts.httpx.get, accounts.httpx.post = _fb220_get, _fb220_post
+with ctx.as_user(user.id):
+    rid2, url2 = accounts.instagram_upload(ig_fb, jd / "clip01.mp4", "Fallback caption", "job-12345678")
+    used_rupload = any(c[0] == "POST" and "rupload.facebook.com" in c[1] for c in fb_220_calls)
+    check("Instagram error 2207077 automatically falls back to direct resumable upload",
+          (used_rupload, rid2, url2), (True, "fb_media2", "https://www.instagram.com/reel/fb_res/"))
+
+    # Dead trycloudflare tunnel that cannot be restarted goes directly to resumable upload without failing
+    orig_pub, orig_alive, orig_ensure = config.PUBLIC_URL, _remote.tunnel_alive, _remote.ensure_live_tunnel
+    try:
+        config.PUBLIC_URL = "https://dead-tunnel-xyz.trycloudflare.com"
+        _remote.tunnel_alive = lambda *a, **kw: False
+        _remote.ensure_live_tunnel = lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("no cloudflared"))
+        fb_220_calls.clear()
+        rid3, url3 = accounts.instagram_upload(ig_fb, jd / "clip01.mp4", "Dead tunnel caption", "job-12345678")
+        tried_video_url = any(c[0] == "POST" and isinstance(c[2], dict) and "video_url" in c[2] for c in fb_220_calls)
+        check("Dead trycloudflare tunnel bypasses video_url and uploads via resumable",
+              (tried_video_url, rid3), (False, "fb_media2"))
+    finally:
+        config.PUBLIC_URL, _remote.tunnel_alive, _remote.ensure_live_tunnel = orig_pub, orig_alive, orig_ensure
+
 print("ALL PASSED" if not fails else f"{len(fails)} failed")
 import shutil; db.engine.dispose(); shutil.rmtree(os.environ["PEAKCUT_DATA"], ignore_errors=True)
 sys.exit(1 if fails else 0)

@@ -1531,10 +1531,10 @@ try:
 
     check("/api/status includes gdrive ready, connected and queued summary",
           (r_status.status_code, st_json.get("gdrive")),
-          (200, {"ready": True, "connected": True, "queued": 1}))
+          (200, {"ready": True, "connected": True, "queued": 1, "uploading": False, "transfer": None}))
     check("/api/sync includes gdrive ready, connected and queued summary",
           (r_sync.status_code, sy_json.get("gdrive")),
-          (200, {"ready": True, "connected": True, "queued": 1}))
+          (200, {"ready": True, "connected": True, "queued": 1, "uploading": False, "transfer": None}))
     combined_dump = json.dumps(st_json) + json.dumps(sy_json)
     check("/api/status and /api/sync never leak OAuth tokens or client secrets",
           any(tok in combined_dump for tok in ("gd-access-1", "gd-access-refreshed", "gd-refresh-1", "gdrive-secret-xyz")),
@@ -2054,6 +2054,88 @@ vm.runInNewContext(code, sandbox, {filename: "index_behavior.js"});
     check("_atomic_replace retries transient PermissionError and completes atomic swap",
           (ar_calls["n"], not ar_src.exists(), ar_dst.read_text(encoding="utf-8")),
           (3, True, '{"ok":true}'))
+
+    # 22. Strategic N8N Google Drive sync + local /api/n8n/due feed
+    with ctx.as_user(alice.id):
+        s_n8n = parse_qs(urlparse(gdrive.connect_url()).query)["state"][0]
+        gdrive.connect_finish("code-n8n", s_n8n)
+        st_n8n = gdrive.save_settings({"n8n_enabled": True, "n8n_days_ahead": 3, "n8n_root": "PeakCut_N8N"})
+        check("save_settings persists n8n_enabled, n8n_days_ahead and n8n_root",
+              (st_n8n["n8n_enabled"], st_n8n["n8n_days_ahead"], st_n8n["n8n_root"]),
+              (True, 3, "PeakCut_N8N"))
+
+        j_n8n = jobs.create({"type": "file", "path": "", "name": "gta6.mp4"}, {}, enqueue=False)
+        jn_dir = Path(j_n8n["dir"]) / "clips"
+        jn_dir.mkdir(parents=True, exist_ok=True)
+        mp4_sh = jn_dir / "c_sh.mp4"
+        jpg_sh = jn_dir / "c_sh.jpg"
+        mp4_lg = jn_dir / "c_lg.mp4"
+        mp4_sh.write_bytes(b"N8N_SHORT_MP4" * 60)
+        jpg_sh.write_bytes(b"\xff\xd8\xff\xe0" + b"J" * 120)
+        mp4_lg.write_bytes(b"N8N_LONG_MP4" * 60)
+        j_n8n["clips"].extend([
+            {"id": "c_sh", "status": "done", "file": "c_sh.mp4", "cover": "c_sh.jpg", "title": "Aviao no GTA 6",
+             "description": "Cena absurda", "hashtags": ["GTA6"], "hook": "AVIAO", "score": 92,
+             "start": 0.0, "end": 52.0, "format": "9:16", "clip_kind": "short", "version": 1},
+            {"id": "c_lg", "status": "done", "file": "c_lg.mp4", "title": "Mecanicas do GTA 6",
+             "description": "Teste completo", "hashtags": ["GTA6"], "hook": "", "score": 90,
+             "start": 0.0, "end": 650.0, "format": "16:9", "clip_kind": "long", "version": 1},
+        ])
+        j_n8n["status"] = "done"
+        jobs.save(j_n8n)
+        now_n8n = time.time()
+        posting._posts.extend([
+            {"id": "pn_sh", "user": alice.id, "job": j_n8n["id"], "clip": "c_sh", "creator": "",
+             "account": "yt_n8n", "account_name": "VICELOOP", "platform": "youtube", "status": "scheduled",
+             "due_at": now_n8n + 300, "created": now_n8n, "title": "Aviao no GTA 6", "score": 92,
+             "priority": 3, "format": "9:16"},
+            {"id": "pn_lg", "user": alice.id, "job": j_n8n["id"], "clip": "c_lg", "creator": "",
+             "account": "yt_n8n", "account_name": "VICELOOP", "platform": "youtube", "status": "scheduled",
+             "due_at": now_n8n + 600, "created": now_n8n, "title": "Mecanicas do GTA 6", "score": 90,
+             "priority": 1, "format": "16:9"},
+        ])
+        due_n8n = gdrive.n8n_due_items(days=2, platform="youtube")
+        check("n8n_due_items returns scheduled Short and Long in chronological order with metadata",
+              [(x["clip_id"], x["bucket"], x["is_short"]) for x in due_n8n if x["post_id"] in ("pn_sh", "pn_lg")],
+              [("c_sh", "Shorts", True), ("c_lg", "Longos", False)])
+
+        r_sync1 = gdrive.sync_n8n_strategy(alice.id, days_ahead=2, limit=10)
+        check("sync_n8n_strategy exports Short+Long (.mp4+.jpg+.json) and keeps local mp4 intact",
+              (r_sync1["exported"] >= 2, mp4_sh.is_file(), mp4_lg.is_file(), not r_sync1["errors"]),
+              (True, True, True, True))
+        r_sync2 = gdrive.sync_n8n_strategy(alice.id, days_ahead=2, limit=10)
+        check("sync_n8n_strategy is idempotent and skips already-exported clips",
+              (r_sync2["exported"], r_sync2["skipped"] >= 2), (0, True))
+
+    r_due_http = cl_alice.get("/api/n8n/due?days=2&platform=youtube", headers=ORIGIN_HDR)
+    check("GET /api/n8n/due returns 200 with exported items",
+          (r_due_http.status_code, any(x["clip_id"] == "c_sh" and x.get("n8n_drive") for x in r_due_http.json().get("items", []))),
+          (200, True))
+    r_sync_http = cl_alice.post("/api/gdrive/n8n-sync", json={"days_ahead": 2}, headers=ORIGIN_HDR)
+    check("POST /api/gdrive/n8n-sync returns 200 with gdrive summary",
+          (r_sync_http.status_code, "gdrive" in r_sync_http.json()), (200, True))
+
+    # 23. Live Google Drive upload progress indicator (byte-level transfer state + global UI banner)
+    with ctx.as_user(alice.id):
+        gdrive._transfer_set(alice.id, mode="n8n", title="Teste Upload Drive", bucket="Shorts", day="2026-11-26",
+                             sent_bytes=25 * 1024 * 1024, total_bytes=100 * 1024 * 1024, item_index=2, item_total=5)
+        bs_on = gdrive.brief_status()
+        check("brief_status reports active transfer with pct=25 and uploading=True",
+              (bs_on["uploading"], bs_on["transfer"]["pct"], bs_on["transfer"]["mode"], bs_on["transfer"]["item_index"]),
+              (True, 25, "n8n", 2))
+        r_sync_live = cl_alice.get("/api/sync")
+        gd_sync = r_sync_live.json().get("gdrive") or {}
+        check("/api/sync exposes live transfer progress for global loading bar",
+              (r_sync_live.status_code, gd_sync.get("uploading"), (gd_sync.get("transfer") or {}).get("pct")),
+              (200, True, 25))
+        gdrive._transfer_clear(alice.id)
+        bs_off = gdrive.brief_status()
+        check("_transfer_clear resets uploading=False and transfer=None",
+              (bs_off["uploading"], bs_off["transfer"]), (False, None))
+    ui_src = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    check("web/index.html contains global Drive loading bar (#gdbanner, drawDriveIndicator, progressbar)",
+          all(k in ui_src for k in ('id="gdbanner"', 'id="gd_live_slot"', "function drawDriveIndicator()", 'role="progressbar"')),
+          True)
 
     print("ALL PASSED" if not fails else f"{len(fails)} failed")
 finally:

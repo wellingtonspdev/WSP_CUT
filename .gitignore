@@ -28,5 +28,16 @@ Thumbs.db
 __pycache__/
 *.py[cod]
 .venv/
+.venv-voice/
 venv/
 .pytest_cache/
+
+# ---- local planning and reference checkouts (never publish)
+_local_plans/
+_references/
+.peakcut-test-*/
+
+# ---- desktop build outputs and vendored binaries
+desktop/build/
+desktop/dist/
+desktop/vendor/

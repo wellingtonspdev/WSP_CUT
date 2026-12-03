@@ -116,6 +116,56 @@ try:
     check("another picture moves the heading with it",
           render._hook_y("gameplay", 300, [0, 0, 300, 170]) < render._hook_y("gameplay", 300, [0, 0, 363, 376]), True)
     check("without a webcam the heading stays at the top", render._hook_y("crop", 300, None), 300)
+
+    # ---- split_top & split_bottom full-screen stacked webcam layouts (45/55 default, 50/50, 40/60, crop/blur fallback)
+    from studio import creators as _creators, jobs as _jobs, media as _media
+    check("split_top and split_bottom offered in LAYOUTS", "split_top" in render.LAYOUTS and "split_bottom" in render.LAYOUTS, True)
+    check("default creator & job layout is split_top 45/55 with crop fallback",
+          (_creators.DEFAULTS["layout"], _creators.DEFAULTS["split_ratio"], _creators.DEFAULTS["split_fallback"],
+           _jobs.DEFAULTS["layout"], _jobs.DEFAULTS["split_ratio"], _jobs.DEFAULTS["split_fallback"]),
+          ("split_top", 45, "crop", "split_top", 45, "crop"))
+    check("split_heights 45/55 produces even 864 + 1056 = 1920", render.split_heights(45), (864, 1056))
+    check("split_heights 50/50 produces 960 + 960 = 1920", render.split_heights(50), (960, 960))
+    check("split_heights 40/60 produces 768 + 1152 = 1920", render.split_heights(40), (768, 1152))
+    g_top = render.geometry(1920, 1080, "split_top", split_ratio=45)
+    g_bot = render.geometry(1920, 1080, "split_bottom", split_ratio=45)
+    check("split_top puts captions right on seam y=864", (g_top[0], g_top[3]), ("split_top", 864))
+    check("split_bottom puts captions right on seam y=1056", (g_bot[0], g_bot[3]), ("split_bottom", 1056))
+    f_top = render._filter("split_top", 1920, [40, 60, 340, 240], split_ratio=45, src_w=1920, src_h=1080)
+    f_bot = render._filter("split_bottom", 1920, [1500, 60, 340, 240], split_ratio=50, src_w=1920, src_h=1080)
+    check("split_top filter uses [cam][game]vstack with full-bleed 1080x864 and 1080x1056",
+          "[cam][game]vstack=inputs=2" in f_top and "crop=1080:864:" in f_top and "crop=1080:1056:" in f_top, True)
+    check("split_bottom filter uses [game][cam]vstack with 50/50 960+960",
+          "[game][cam]vstack=inputs=2" in f_bot and "crop=1080:960:" in f_bot, True)
+    # Anti-duplication shifts gameplay crop away from an intrusive side webcam
+    gx_left = render._split_game_crop_x([300, 100, 360, 240], 1056, 1920, 1080)
+    check("anti-duplication shifts gameplay crop_x past intrusive left webcam", gx_left.isdigit() and int(gx_left) > 400, True)
+    # Real ffmpeg render smoke test for split_top and crop/blur fallback
+    from pathlib import Path
+    work_p = Path(work)
+    syn = work_p / "split_src.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24:duration=2",
+         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2",
+         "-ac", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(syn)],
+        check=True,
+    )
+    out_split = render.render_clip(
+        syn, work_p / "out_split", "sp01",
+        {"start": 0.0, "end": 1.5, "layout": "split_top", "split_ratio": 45, "split_fallback": "crop",
+         "facecam": [20, 20, 260, 180], "hook": "", "captions": False},
+        [], 1280, 720,
+    )
+    pr_sp = _media.probe(work_p / "out_split" / out_split["file"])
+    check("real split_top ffmpeg render produces 1080x1920 vertical MP4", (pr_sp["width"], pr_sp["height"]), (1080, 1920))
+    out_fb = render.render_clip(
+        syn, work_p / "out_fb", "fb01",
+        {"start": 0.0, "end": 1.5, "layout": "split_top", "split_ratio": 45, "split_fallback": "crop",
+         "facecam": None, "hook": "", "captions": False},
+        [], 1280, 720,
+    )
+    pr_fb = _media.probe(work_p / "out_fb" / out_fb["file"])
+    check("real split_top fallback (no facecam) renders 1080x1920 full-screen crop", (pr_fb["width"], pr_fb["height"]), (1080, 1920))
 finally:
     shutil.rmtree(work, ignore_errors=True)      # the pictures are big; they must not be left behind
 

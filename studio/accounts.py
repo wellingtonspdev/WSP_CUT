@@ -28,17 +28,18 @@ PLATFORM_PREF_DEFAULTS = {
         "gap_min": 120,
         "daily_cap": 12,
         "min_score": 80,
-        "hashtags": "GTA6Brasil,ViceCity,GameplayBR,FYP",
+        "hashtags": "",
         "cta": "Qual parte você achou mais absurda? Comenta aí!",
         "footer": "",
         "privacy": "public",
         "allow_long": False,
+        "publish_mode": "api_inbox",
     },
     "youtube": {
         "gap_min": 90,
         "daily_cap": 12,
         "min_score": 80,
-        "hashtags": "GTA6,GTAVI,GTA6Brasil,ViceCity",
+        "hashtags": "",
         "cta": "Qual detalhe mais chamou sua atenção? Deixe nos comentários!",
         "footer": "",
         "privacy": "public",
@@ -48,7 +49,7 @@ PLATFORM_PREF_DEFAULTS = {
         "gap_min": 90,
         "daily_cap": 12,
         "min_score": 80,
-        "hashtags": "GTA6Brasil,ReelsBrasil,ViceCity,GamingBR",
+        "hashtags": "",
         "cta": "Manda pra quem precisa ver isso! Comenta aí!",
         "footer": "",
         "privacy": "public",
@@ -62,10 +63,13 @@ QUEUE_DEFAULTS = {
     "long_daily_cap": 2,
     "long_gap_min": 240,
     "strict_floor": True,
+    "hype_first": False,
+    "yt_prime_windows": False,
 }
 SETTING_DEFAULTS = {"discord_webhook": "", "telegram_token": "", "telegram_chat": "", "paused": False,
                     "paused_platforms": [], "platform_prefs": {}, "queue_cfg": {}, "digest_hour": 8,
-                    "last_digest": "", "tour_done": False, "cover_enabled": False, "cover_first_frame": True}
+                    "last_digest": "", "tour_done": False, "setup_done": False, "cover_enabled": False,
+                    "cover_first_frame": True, "voice_assistant_enabled": True}
 
 YT_SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 IG = "https://graph.instagram.com"
@@ -153,6 +157,8 @@ def can_connect(platform: str) -> bool:
 
 
 def redirect_for(platform: str) -> str:
+    if platform == "youtube" and not config.ACCOUNTS and ".trycloudflare.com" in config.PUBLIC_URL:
+        return f"http://127.0.0.1:{config.PORT}/oauth/youtube/callback"
     return f"{config.PUBLIC_URL}/oauth/{platform}/callback"
 
 
@@ -237,7 +243,7 @@ def connect_url(platform: str) -> str:
     if platform == "youtube":
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
             "client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": YT_SCOPES,
-            "access_type": "offline", "prompt": "consent", "state": state})
+            "access_type": "offline", "prompt": "consent", "include_granted_scopes": "true", "state": state})
     if platform == "instagram":
         ig_cfg = _apps_saved().get("instagram") or {}
         if ig_cfg.get("mode") == "fb":
@@ -344,6 +350,8 @@ def _clean_platform_prefs(cur: dict, patch: dict) -> dict:
             row["privacy"] = raw["privacy"]
         if "allow_long" in raw:
             row["allow_long"] = bool(raw["allow_long"])
+        if p == "tiktok" and raw.get("publish_mode") in ("browser", "hybrid", "api_inbox"):
+            row["publish_mode"] = str(raw["publish_mode"])
         out[p] = row
     return out
 
@@ -368,6 +376,10 @@ def _clean_queue_cfg(cur: dict, patch) -> dict:
         out["long_gap_min"] = max(30, min(1440, int(float(patch["long_gap_min"]))))
     if "strict_floor" in patch:
         out["strict_floor"] = bool(patch["strict_floor"])
+    if "hype_first" in patch:
+        out["hype_first"] = bool(patch["hype_first"])
+    if "yt_prime_windows" in patch:
+        out["yt_prime_windows"] = bool(patch["yt_prime_windows"])
     return out
 
 
@@ -389,7 +401,7 @@ def save_settings(patch: dict) -> dict:
         for k, v in patch.items():
             if k not in SETTING_DEFAULTS:
                 continue
-            if k in ("paused", "tour_done", "cover_enabled", "cover_first_frame"):
+            if k in ("paused", "tour_done", "setup_done", "cover_enabled", "cover_first_frame", "voice_assistant_enabled"):
                 v = bool(v)
             elif k == "paused_platforms":
                 raw = v.split(",") if isinstance(v, str) else (list(v) if isinstance(v, (list, tuple, set)) else [])
@@ -485,11 +497,25 @@ def _yt_token(acc) -> str:
     return acc["access_token"]
 
 
+def _yt_lang_code(lang: str = "") -> str:
+    raw = str(lang or "").strip().lower()
+    if raw in ("pt", "pt-br", "pt_br", "portuguese"):
+        return "pt-BR"
+    if raw in ("en", "en-us", "en_us", "english"):
+        return "en"
+    if raw and re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]{2,4})?", raw):
+        parts = raw.split("-")
+        return f"{parts[0]}-{parts[1].upper()}" if len(parts) == 2 else parts[0]
+    return "pt-BR" if str(config.OUTPUT_LANG or "pt").lower().startswith("pt") else "en"
+
+
 def youtube_upload(acc, path: Path, title: str, description: str, tags: list, privacy: str,
-                   is_short: bool = True, thumb_path: Path | None = None):
+                   is_short: bool = True, thumb_path: Path | None = None, lang: str = ""):
     token = _yt_token(acc)
+    yt_lang = _yt_lang_code(lang)
     meta = {"snippet": {"title": re.sub(r"[<>]", "", title)[:100] or "Clip", "description": re.sub(r"[<>]", "", description)[:4900],
-                        "tags": tags[:15], "categoryId": "20"},
+                        "tags": tags[:15], "categoryId": "20",
+                        "defaultLanguage": yt_lang, "defaultAudioLanguage": yt_lang},
             "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}}
     size = path.stat().st_size
     start = _check(httpx.post("https://www.googleapis.com/upload/youtube/v3/videos",
@@ -522,15 +548,63 @@ def youtube_upload(acc, path: Path, title: str, description: str, tags: list, pr
     return vid, url
 
 
-def youtube_views(acc, ids: list) -> dict:
+def youtube_inspect(acc, ids: list) -> dict:
+    """Fetch statistics, upload/rejection status, copyright signals, and region blocks in batches of 50."""
     out = {}
-    for i in range(0, len(ids), 50):
-        r = _check(httpx.get("https://www.googleapis.com/youtube/v3/videos",
-                             params={"part": "statistics", "id": ",".join(ids[i:i + 50])},
-                             headers={"Authorization": f"Bearer {_yt_token(acc)}"}, timeout=30), "Reading YouTube views").json()
+    clean_ids = [str(x).strip() for x in (ids or []) if x]
+    for i in range(0, len(clean_ids), 50):
+        r = _check(httpx.get(
+            "https://www.googleapis.com/youtube/v3/videos",
+            params={"part": "statistics,status,contentDetails", "id": ",".join(clean_ids[i:i + 50])},
+            headers={"Authorization": f"Bearer {_yt_token(acc)}"},
+            timeout=30,
+        ), "Reading YouTube status & views").json()
         for it in r.get("items", []):
-            out[it["id"]] = int(it["statistics"].get("viewCount", 0))
+            st = it.get("statistics") or {}
+            su = it.get("status") or {}
+            cd = it.get("contentDetails") or {}
+            rr = cd.get("regionRestriction") or {}
+            blocked = list(rr.get("blocked") or [])
+            allowed = list(rr.get("allowed") or [])
+            rej = str(su.get("rejectionReason") or "").strip()
+            fail = str(su.get("failureReason") or "").strip()
+            lic = bool(cd.get("licensedContent"))
+            age = ((cd.get("contentRating") or {}).get("ytRating") == "ytAgeRestricted")
+            up_st = str(su.get("uploadStatus") or "").strip()
+            warns = []
+            if rej or fail:
+                warns.append(f"Rejeitado ({rej or fail})")
+            elif up_st in ("rejected", "failed"):
+                warns.append(f"Status: {up_st}")
+            if blocked:
+                if "BR" in blocked:
+                    extra = f" +{len(blocked) - 1}" if len(blocked) > 1 else ""
+                    warns.append(f"Bloqueado no BR{extra}")
+                else:
+                    warns.append(f"Bloqueio regional ({len(blocked)} país{'es' if len(blocked) != 1 else ''})")
+            elif allowed:
+                warns.append(f"Restrito a {len(allowed)} país(es)")
+            if age:
+                warns.append("Restrição +18")
+            if lic:
+                warns.append("Direitos autorais / Música (Content ID)")
+            out[it["id"]] = {
+                "views": int(st.get("viewCount", 0) or 0),
+                "likes": int(st.get("likeCount", 0) or 0),
+                "comments": int(st.get("commentCount", 0) or 0),
+                "privacy": su.get("privacyStatus") or "",
+                "upload_status": up_st,
+                "rejection_reason": rej,
+                "licensed_content": lic,
+                "blocked_regions": blocked,
+                "age_restricted": age,
+                "yt_warning": " · ".join(warns),
+            }
     return out
+
+
+def youtube_views(acc, ids: list) -> dict:
+    return {vid: info["views"] for vid, info in youtube_inspect(acc, ids).items()}
 
 
 # ------------------------------------------------------------------ Instagram (Instagram Login, professional accounts)
@@ -619,40 +693,83 @@ def _ig_token(acc) -> str:
     return acc["token"]
 
 
+def _poll_ig_container(base: str, box_id: str, auth: dict):
+    for _ in range(90):
+        st = _check(httpx.get(f"{base}/{box_id}", params={"fields": "status_code,status"}, headers=auth, timeout=30),
+                    "Checking the Instagram upload").json()
+        if st.get("status_code") in ("FINISHED", "PUBLISHED"):
+            return
+        if st.get("status_code") in ("ERROR", "EXPIRED"):
+            raise RuntimeError(f"Instagram rejected the video: {st.get('status', st['status_code'])}")
+        time.sleep(6)
+    raise RuntimeError("Instagram took too long to process the video.")
+
+
+def _ig_resumable_container(base: str, uid: str, token: str, auth: dict, path: Path, caption: str) -> str:
+    box = _check(httpx.post(f"{base}/{uid}/media", data={"media_type": "REELS", "upload_type": "resumable",
+                                                       "caption": caption[:2200], "share_to_feed": "true"},
+                            headers=auth, timeout=60), "Starting the Instagram upload").json()
+    upload_uri = box.get("uri") or f"{IG_UPLOAD}/{box['id']}"
+    with path.open("rb") as f:
+        _check(httpx.post(upload_uri, content=f.read(),
+                          headers={"Authorization": f"OAuth {token}", "offset": "0",
+                                   "file_size": str(path.stat().st_size)}, timeout=900),
+               "Uploading to Instagram (posting from a computer needs a public https address)")
+    _poll_ig_container(base, box["id"], auth)
+    return box["id"]
+
+
 def instagram_upload(acc, path: Path, caption: str, job_id: str = "", clip_name: str = "", cover_name: str = ""):
-    """A Reel. On a public site Instagram fetches the clip from a one-hour signed link; on a computer it cannot
-    reach, the file is sent instead (only possible for some app types)."""
+    """A Reel. Uses a verified HTTPS signed link (auto-healing expired Cloudflare quick tunnels) and falls back
+    automatically to direct resumable upload (rupload.facebook.com) if the tunnel is unreachable or Meta returns 2207077."""
     token = _ig_token(acc)
     base = acc.get("api_base") or IG
     auth = {"Authorization": f"Bearer {token}"}
     uid = acc["user_id"]
-    if config.PUBLIC_URL.startswith("https://") and job_id:
+
+    use_public_url = bool(config.PUBLIC_URL.startswith("https://") and job_id)
+    if job_id:
+        from . import remote
+        saved_tunnel = remote._read_saved_tunnel()
+        if use_public_url and ".trycloudflare.com" in config.PUBLIC_URL.lower():
+            if not remote.tunnel_alive(config.PUBLIC_URL):
+                try:
+                    new_url = remote.ensure_live_tunnel(timeout_sec=15.0)
+                    use_public_url = bool(new_url.startswith("https://") and remote.tunnel_alive(new_url))
+                except Exception:  # noqa: BLE001
+                    use_public_url = False
+        elif not use_public_url and saved_tunnel and remote._find_cloudflared():
+            try:
+                if remote.tunnel_alive(saved_tunnel):
+                    remote._persist_public_url(saved_tunnel)
+                    use_public_url = True
+                else:
+                    new_url = remote.ensure_live_tunnel(timeout_sec=15.0)
+                    use_public_url = bool(new_url.startswith("https://") and remote.tunnel_alive(new_url))
+            except Exception:  # noqa: BLE001
+                use_public_url = False
+
+    box_id = ""
+    if use_public_url:
         media_form = {"media_type": "REELS", "video_url": clip_link(job_id, clip_name or path.name),
                       "caption": caption[:2200], "share_to_feed": "true"}
         if cover_name and (path.parent / cover_name).is_file():
             media_form["cover_url"] = clip_link(job_id, cover_name)
-        box = _check(httpx.post(f"{base}/{uid}/media", data=media_form,
-                                headers=auth, timeout=60), "Starting the Instagram post").json()
+        try:
+            box = _check(httpx.post(f"{base}/{uid}/media", data=media_form,
+                                    headers=auth, timeout=60), "Starting the Instagram post").json()
+            _poll_ig_container(base, box["id"], auth)
+            box_id = box["id"]
+        except RuntimeError as e:
+            err_l = str(e).lower()
+            if not path.is_file() or not any(k in err_l for k in ("2207077", "2207003", "2207052", "error code 0", "took too long")):
+                raise
+            # Meta could not fetch video_url (e.g. Cloudflare edge/DNS hiccup): retry via direct resumable upload
+            box_id = _ig_resumable_container(base, uid, token, auth, path, caption)
     else:
-        box = _check(httpx.post(f"{base}/{uid}/media", data={"media_type": "REELS", "upload_type": "resumable",
-                                                           "caption": caption[:2200], "share_to_feed": "true"},
-                                headers=auth, timeout=60), "Starting the Instagram upload").json()
-        with path.open("rb") as f:
-            _check(httpx.post(f"{IG_UPLOAD}/{box['id']}", content=f.read(),
-                              headers={"Authorization": f"OAuth {token}", "offset": "0",
-                                       "file_size": str(path.stat().st_size)}, timeout=900),
-                   "Uploading to Instagram (posting from a computer needs a public https address)")
-    for _ in range(90):
-        st = _check(httpx.get(f"{base}/{box['id']}", params={"fields": "status_code,status"}, headers=auth, timeout=30),
-                    "Checking the Instagram upload").json()
-        if st.get("status_code") in ("FINISHED", "PUBLISHED"):
-            break
-        if st.get("status_code") in ("ERROR", "EXPIRED"):
-            raise RuntimeError(f"Instagram rejected the video: {st.get('status', st['status_code'])}")
-        time.sleep(6)
-    else:
-        raise RuntimeError("Instagram took too long to process the video.")
-    pub = _check(httpx.post(f"{base}/{uid}/media_publish", data={"creation_id": box["id"]}, headers=auth, timeout=60),
+        box_id = _ig_resumable_container(base, uid, token, auth, path, caption)
+
+    pub = _check(httpx.post(f"{base}/{uid}/media_publish", data={"creation_id": box_id}, headers=auth, timeout=60),
                  "Publishing on Instagram").json()
     link = ""
     try:
@@ -742,6 +859,28 @@ def _tt_chunks(size: int) -> tuple:
     if size <= 64_000_000:
         return size, 1
     return 10_000_000, size // 10_000_000
+
+
+def ensure_tiktok_browser_account(username: str = "") -> dict:
+    """Create or update a local TikTok Studio browser-automation account when no OAuth TikTok account exists."""
+    accs = _read("accounts.json", [])
+    existing = next((a for a in accs if a.get("platform") == "tiktok"), None)
+    if existing:
+        if username and existing.get("mode") == "browser":
+            existing["name"] = username if username.startswith("@") else f"@{username}"
+            _put(existing)
+        return existing
+    name = (username if username.startswith("@") else f"@{username}") if username else "TikTok Studio"
+    acc = {
+        "id": "tt_browser_studio",
+        "platform": "tiktok",
+        "name": name,
+        "mode": "browser",
+        "added": time.time(),
+        "detail": "TikTok Studio (Playwright invisível)",
+    }
+    _put(acc)
+    return acc
 
 
 def tiktok_upload(acc, path: Path, caption: str, privacy: str = "public", cover_timestamp_ms: int = 1000):

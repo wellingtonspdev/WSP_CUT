@@ -1,0 +1,4 @@
+pipecat-ai[websocket,openrouter,silero,whisper,kokoro]==1.16.0
+uvicorn>=0.32.0,<1
+httpx>=0.28.0,<1
+sherpa-onnx>=2.0.0

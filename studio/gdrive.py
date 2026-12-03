@@ -32,6 +32,11 @@ DEFAULTS = {
     "expires": 0.0,
     "auto_after_post": True,
     "auto_days": 3,
+    "n8n_enabled": False,
+    "n8n_root": "PeakCut_N8N",
+    "n8n_days_ahead": 2,
+    "n8n_keep_local": True,
+    "n8n_exported_count": 0,
     "folders": {},
     "archived_bytes": 0,
     "archived_count": 0,
@@ -46,9 +51,68 @@ _queue: "queue.Queue" = queue.Queue()
 _retries: dict = {}         # (uid, jid, cid) -> (tries, due_at, manual)
 _attempts: dict = {}        # (uid, jid, cid) -> consecutive failed attempts
 _exhausted: set = set()     # (uid, jid, cid) items that failed 3 times until retried manually or reconnected
+_transfer: dict = {}        # uid -> live upload progress dict (mode, title, sent_bytes, total_bytes, pct, item_index, item_total)
+_n8n_running: set = set()   # uids currently running background N8N strategic Drive sync
 _started = False
 _cache_guard = threading.Lock()
 _cache_locks: dict = {}     # "{uid}_{did}" -> Lock
+
+
+def _transfer_set(uid: str, **kw) -> None:
+    if not uid:
+        return
+    with _lock:
+        cur = dict(_transfer.get(uid) or {})
+        cur.update(kw)
+        cur["active"] = True
+        cur.setdefault("started_at", time.time())
+        cur["updated_at"] = time.time()
+        tot = max(0, int(cur.get("total_bytes") or 0))
+        sent = max(0, min(tot, int(cur.get("sent_bytes") or 0))) if tot > 0 else max(0, int(cur.get("sent_bytes") or 0))
+        cur["sent_bytes"] = sent
+        cur["total_bytes"] = tot
+        cur["pct"] = min(100, int(round(100 * sent / tot))) if tot > 0 else 0
+        _transfer[uid] = cur
+    ctx.bump(uid)
+
+
+def _transfer_clear(uid: str) -> None:
+    if not uid:
+        return
+    removed = False
+    with _lock:
+        if uid in _transfer:
+            _transfer.pop(uid, None)
+            removed = True
+    if removed:
+        ctx.bump(uid)
+
+
+def active_transfer(uid: str = None) -> dict | None:
+    target = uid or ctx.uid_or_none()
+    if not target:
+        return None
+    with _lock:
+        cur = _transfer.get(target)
+        return dict(cur) if isinstance(cur, dict) else None
+
+
+def brief_status(uid: str = None) -> dict:
+    """Compact Google Drive summary for /api/status and /api/sync (no secrets, includes live upload transfer)."""
+    target = uid or ctx.uid_or_none()
+    tr = active_transfer(target)
+    with _lock:
+        n8n_busy = bool(target and target in _n8n_running)
+    q_cnt = queued_for_me()
+    if tr and q_cnt == 0 and tr.get("item_total"):
+        q_cnt = max(1, int(tr.get("item_total") or 1) - max(0, int(tr.get("item_index") or 1) - 1))
+    return {
+        "ready": can_connect(),
+        "connected": is_connected(),
+        "queued": q_cnt,
+        "uploading": bool(tr or n8n_busy),
+        "transfer": tr,
+    }
 
 
 class FolderGone(RuntimeError):
@@ -97,6 +161,16 @@ def _copy_cfg(data: dict) -> dict:
         else {}
     )
     raw_auto_post = src.get("auto_after_post")
+    raw_n8n_days = src.get("n8n_days_ahead", DEFAULTS["n8n_days_ahead"])
+    if raw_n8n_days is None or isinstance(raw_n8n_days, bool):
+        n8n_days_ahead = DEFAULTS["n8n_days_ahead"]
+    else:
+        try:
+            n8n_days_ahead = max(1, min(14, int(raw_n8n_days)))
+        except (TypeError, ValueError):
+            n8n_days_ahead = DEFAULTS["n8n_days_ahead"]
+    raw_n8n_root = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", str(src.get("n8n_root") or DEFAULTS["n8n_root"]).strip()).strip(" .")[:60]
+    raw_n8n_keep = src.get("n8n_keep_local")
     return {
         "connected": bool(src.get("connected", False)),
         "email": str(src.get("email") or ""),
@@ -105,6 +179,11 @@ def _copy_cfg(data: dict) -> dict:
         "expires": expires,
         "auto_after_post": DEFAULTS["auto_after_post"] if raw_auto_post is None else bool(raw_auto_post),
         "auto_days": auto_days,
+        "n8n_enabled": bool(src.get("n8n_enabled", False)),
+        "n8n_root": raw_n8n_root or DEFAULTS["n8n_root"],
+        "n8n_days_ahead": n8n_days_ahead,
+        "n8n_keep_local": DEFAULTS["n8n_keep_local"] if raw_n8n_keep is None else bool(raw_n8n_keep),
+        "n8n_exported_count": _nonneg_int(src.get("n8n_exported_count")),
         "folders": folders,
         "archived_bytes": _nonneg_int(src.get("archived_bytes")),
         "archived_count": _nonneg_int(src.get("archived_count")),
@@ -216,6 +295,8 @@ def forget(uid: str):
             _attempts.pop(k, None)
         for k in [k for k in list(_exhausted) if k[0] == uid]:
             _exhausted.discard(k)
+        _transfer.pop(uid, None)
+        _n8n_running.discard(uid)
         if uid:
             try:
                 (config.user_dir(uid) / "accounts" / "gdrive.json").unlink(missing_ok=True)
@@ -279,6 +360,8 @@ def is_connected() -> bool:
 
 
 def redirect_uri() -> str:
+    if not config.ACCOUNTS and ".trycloudflare.com" in config.PUBLIC_URL:
+        return f"http://127.0.0.1:{config.PORT}/oauth/gdrive/callback"
     return f"{config.PUBLIC_URL}/oauth/gdrive/callback"
 
 
@@ -303,6 +386,7 @@ def connect_url() -> str:
         "scope": SCOPES,
         "access_type": "offline",
         "prompt": "consent",
+        "include_granted_scopes": "true",
         "state": state,
     })
 
@@ -395,6 +479,8 @@ def disconnect() -> dict:
             _attempts.pop(k, None)
         for k in [k for k in list(_exhausted) if k[0] == u]:
             _exhausted.discard(k)
+        _transfer.pop(u, None)
+        _n8n_running.discard(u)
     _purge_user_cache(u)
     ctx.bump()
     return public_status(include_quota=False)
@@ -416,6 +502,23 @@ def save_settings(patch: dict) -> dict:
             except (TypeError, ValueError) as e:
                 raise ValueError("Choose a number of days between 0 and 365.") from e
             cfg["auto_days"] = max(0, min(365, days))
+        if "n8n_enabled" in patch:
+            cfg["n8n_enabled"] = bool(patch["n8n_enabled"])
+        if "n8n_keep_local" in patch:
+            cfg["n8n_keep_local"] = bool(patch["n8n_keep_local"])
+        if "n8n_days_ahead" in patch:
+            raw_nd = patch["n8n_days_ahead"]
+            if isinstance(raw_nd, bool):
+                raise ValueError("Choose N8N days ahead between 1 and 14.")
+            try:
+                nd = int(raw_nd)
+            except (TypeError, ValueError) as e:
+                raise ValueError("Choose N8N days ahead between 1 and 14.") from e
+            cfg["n8n_days_ahead"] = max(1, min(14, nd))
+        if "n8n_root" in patch and patch["n8n_root"] is not None:
+            clean_root = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", str(patch["n8n_root"]).strip()).strip(" .")[:60]
+            if clean_root:
+                cfg["n8n_root"] = clean_root
         _save(cfg)
     ctx.bump()
     return public_status(include_quota=False)
@@ -501,11 +604,18 @@ def public_status(include_quota: bool = True) -> dict:
         "email": cfg.get("email", "") if conn else "",
         "auto_after_post": bool(cfg.get("auto_after_post", True)),
         "auto_days": int(cfg.get("auto_days", 3)),
+        "n8n_enabled": bool(cfg.get("n8n_enabled", False)),
+        "n8n_root": str(cfg.get("n8n_root") or DEFAULTS["n8n_root"]),
+        "n8n_days_ahead": int(cfg.get("n8n_days_ahead", DEFAULTS["n8n_days_ahead"])),
+        "n8n_keep_local": bool(cfg.get("n8n_keep_local", True)),
+        "n8n_exported_count": int(cfg.get("n8n_exported_count", 0)),
         "archived_bytes": int(cfg.get("archived_bytes", 0)),
         "archived_count": int(cfg.get("archived_count", 0)),
         "last_error": _redact(str(cfg.get("last_error") or ""), cfg),
         "quota": quota(cfg) if (include_quota and conn) else None,
         "queued": queued_for_me(),
+        "uploading": bool(active_transfer() or (ctx.uid_or_none() in _n8n_running)),
+        "transfer": active_transfer(),
     }
 
 
@@ -638,7 +748,7 @@ _folder_for = folder_for
 
 
 # ------------------------------------------------------------------ Resumable upload
-def upload_mp4(cfg: dict, path: Path, folder_id: str, remote_name: str) -> dict:
+def upload_mp4(cfg: dict, path: Path, folder_id: str, remote_name: str, on_progress=None) -> dict:
     """Upload a local .mp4 in 8 MB resumable pieces and verify the remote byte count matches."""
     path = Path(path)
     if not path.is_file():
@@ -649,6 +759,8 @@ def upload_mp4(cfg: dict, path: Path, folder_id: str, remote_name: str) -> dict:
 
     token = _token(cfg)
     _assert_folder_alive(token, folder_id, cfg)
+    if on_progress:
+        on_progress(0, size)
     name = (remote_name or path.name).strip()[:180] or path.name[:180]
     start = httpx.post(
         "https://www.googleapis.com/upload/drive/v3/files",
@@ -691,10 +803,14 @@ def upload_mp4(cfg: dict, path: Path, folder_id: str, remote_name: str) -> dict:
                 if r.status_code != 308:
                     detail = _redact((r.text or "")[:300], cfg)
                     raise RuntimeError(f"Google Drive chunk upload failed ({r.status_code}): {detail}")
+                if on_progress:
+                    on_progress(offset, size)
             else:
                 if r.status_code not in (200, 201):
                     detail = _redact((r.text or "")[:300], cfg)
                     raise RuntimeError(f"Google Drive upload failed ({r.status_code}): {detail}")
+                if on_progress:
+                    on_progress(size, size)
 
     try:
         done = r.json() if r is not None else {}
@@ -719,6 +835,340 @@ def upload_mp4(cfg: dict, path: Path, folder_id: str, remote_name: str) -> dict:
 
 
 upload_file = upload_mp4
+
+
+def upload_bytes(cfg: dict, data: bytes, folder_id: str, remote_name: str, mime: str = "application/json") -> dict:
+    """Upload a small sidecar (.jpg thumbnail or .json metadata) to Google Drive and verify byte size."""
+    if not data:
+        raise ValueError("Upload payload is empty.")
+    size = len(data)
+    token = _token(cfg)
+    _assert_folder_alive(token, folder_id, cfg)
+    name = (remote_name or "file.bin").strip()[:180]
+    start = httpx.post(
+        "https://www.googleapis.com/upload/drive/v3/files",
+        params={"uploadType": "resumable", "fields": "id,size,webViewLink"},
+        json={"name": name, "parents": [folder_id]},
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-Upload-Content-Type": mime,
+            "X-Upload-Content-Length": str(size),
+        },
+        timeout=60,
+    )
+    if start.status_code == 404:
+        raise FolderGone("The target Google Drive folder no longer exists.")
+    _check(start, f"Starting Google Drive upload ({name})", cfg)
+    upload_url = start.headers.get("Location") or start.headers.get("location")
+    if not upload_url:
+        raise RuntimeError("Google Drive did not return a resumable upload URL.")
+    r = httpx.put(
+        upload_url,
+        content=data,
+        headers={
+            "Content-Length": str(size),
+            "Content-Range": f"bytes 0-{size - 1}/{size}",
+            "Content-Type": mime,
+        },
+        timeout=120,
+    )
+    if r.status_code not in (200, 201):
+        raise RuntimeError(f"Google Drive upload failed ({r.status_code}): {_redact((r.text or '')[:300], cfg)}")
+    done = r.json()
+    fid = str(done.get("id") or "")
+    if not fid:
+        raise RuntimeError("Google Drive upload did not return a file ID.")
+    return {
+        "id": fid,
+        "url": done.get("webViewLink") or f"https://drive.google.com/file/d/{fid}/view",
+        "size": size,
+        "at": time.time(),
+    }
+
+
+def n8n_folder_for(cfg: dict, day_str: str, is_short: bool = True) -> str:
+    """Ensure <n8n_root> -> <YYYY-MM-DD> -> <Shorts|Longos> exists on Google Drive."""
+    root_name = str(cfg.get("n8n_root") or DEFAULTS["n8n_root"]).strip() or "PeakCut_N8N"
+    day = re.sub(r"[^0-9\-]", "", str(day_str or ""))[:10] or time.strftime("%Y-%m-%d", time.localtime())
+    bucket = "Shorts" if is_short else "Longos"
+    r_key = f"n8n:root:{root_name}"
+    d_key = f"n8n:d:{root_name}/{day}"
+    b_key = f"n8n:b:{root_name}/{day}/{bucket}"
+    folders = cfg.setdefault("folders", {})
+    if folders.get(b_key):
+        return folders[b_key]
+
+    token = _token(cfg)
+    for attempt in range(2):
+        try:
+            changed = False
+            made = {}
+            root_id = folders.get(r_key)
+            if not root_id:
+                root_id = _find_or_create_folder(token, root_name, None, cfg)
+                folders[r_key] = made[r_key] = root_id
+                changed = True
+            day_id = folders.get(d_key)
+            if not day_id:
+                day_id = _find_or_create_folder(token, day, root_id, cfg)
+                folders[d_key] = made[d_key] = day_id
+                changed = True
+            bucket_id = folders.get(b_key)
+            if not bucket_id:
+                bucket_id = _find_or_create_folder(token, bucket, day_id, cfg)
+                folders[b_key] = made[b_key] = bucket_id
+                changed = True
+            if changed and ctx.uid_or_none():
+                with _lock:
+                    live = _cfg()
+                    if live.get("connected") and live.get("email") == cfg.get("email"):
+                        merged = dict(live.get("folders") or {})
+                        merged.update(made)
+                        live["folders"] = merged
+                        _save(live)
+                        cfg.clear()
+                        cfg.update(_copy_cfg(live))
+            return bucket_id
+        except FolderGone:
+            if attempt == 0:
+                drop_folder_cache(cfg)
+                folders = cfg.setdefault("folders", {})
+                continue
+            raise
+    raise RuntimeError("Could not resolve Google Drive N8N folder.")
+
+
+def n8n_due_items(days: int = 2, platform: str = "youtube", limit: int = 50) -> list[dict]:
+    """Return scheduled posts for the next `days` days aligned with the channel posting strategy for local N8N."""
+    from . import creators, jobs, posting
+    now = time.time()
+    days = max(1, min(14, int(days or 2)))
+    limit = max(1, min(200, int(limit or 50)))
+    plat = str(platform or "youtube").strip().lower()
+    lt_now = time.localtime(now)
+    end_ts = time.mktime((lt_now.tm_year, lt_now.tm_mon, lt_now.tm_mday, 23, 59, 59, 0, 0, -1)) + (days - 1) * 86400
+    base_local = f"http://127.0.0.1:{config.PORT}"
+    sched = sorted(
+        (
+            p for p in posting._mine()
+            if p.get("status") == "scheduled"
+            and (not plat or plat == "all" or p.get("platform") == plat)
+            and float(p.get("due_at") or 0) <= end_ts
+        ),
+        key=lambda x: (float(x.get("due_at") or 0), x.get("created") or 0),
+    )
+    items = []
+    for p in sched[:limit]:
+        job = jobs.get(p.get("job"))
+        clip = next((c for c in (job or {}).get("clips", []) if c.get("id") == p.get("clip")), None)
+        if not job or not clip or clip.get("status") != "done":
+            continue
+        c_obj = creators.get(job.get("creator")) if job.get("creator") else None
+        is_short = posting._is_short_post(p)
+        due = float(p.get("due_at") or now)
+        lt = time.localtime(due)
+        fname = Path(str(clip.get("file") or "")).name
+        cname = Path(str(clip.get("cover") or "")).name if clip.get("cover") else ""
+        tags = posting._caption_tags(clip, p.get("platform") or "youtube")
+        caption = posting._caption(clip, c_obj, p.get("platform") or "youtube")
+        items.append({
+            "post_id": p["id"],
+            "job_id": job["id"],
+            "clip_id": clip["id"],
+            "platform": p.get("platform") or "youtube",
+            "account_name": p.get("account_name") or "",
+            "creator": (c_obj.get("name") if c_obj else "") or p.get("creator") or "",
+            "format": "9:16" if is_short else "16:9",
+            "clip_kind": "short" if is_short else "long",
+            "is_short": is_short,
+            "bucket": "Shorts" if is_short else "Longos",
+            "title": clip.get("title") or p.get("title") or clip.get("hook") or "Clip",
+            "description": clip.get("description") or "",
+            "caption_ready": caption,
+            "hashtags": tags,
+            "hook": clip.get("hook") or "",
+            "thumb_text": clip.get("thumb_text") or "",
+            "score": int(clip.get("score") or p.get("score") or 0),
+            "duration_sec": round(max(0.0, float(clip.get("end") or 0) - float(clip.get("start") or 0)), 1),
+            "scheduled_day": time.strftime("%Y-%m-%d", lt),
+            "scheduled_time": time.strftime("%H:%M", lt),
+            "scheduled_at": round(due, 1),
+            "scheduled_iso": time.strftime("%Y-%m-%dT%H:%M:%S", lt),
+            "local_video_url": f"{base_local}/media/{job['id']}/{fname}" if fname else "",
+            "local_cover_url": f"{base_local}/media/{job['id']}/{cname}" if cname else "",
+            "drive": clip.get("drive") or None,
+            "n8n_drive": clip.get("n8n_drive") or None,
+        })
+    return items
+
+
+def sync_n8n_strategy(uid: str = None, days_ahead: int = None, limit: int = 12, platform: str = "youtube") -> dict:
+    """Stage upcoming strategic scheduled clips (.mp4 + .jpg + .json) to PeakCut_N8N/<YYYY-MM-DD>/<Shorts|Longos>."""
+    from . import creators, jobs
+    target_uid = uid or ctx.uid()
+    with ctx.as_user(target_uid):
+        cfg = _cfg()
+        if not (cfg.get("connected") and cfg.get("refresh_token")):
+            raise ValueError("Google Drive não está conectado. Reconecte em Configurações → Armazenamento.")
+        days = int(days_ahead if days_ahead is not None else cfg.get("n8n_days_ahead", DEFAULTS["n8n_days_ahead"]))
+        items = n8n_due_items(days=days, platform=platform, limit=limit)
+        pending = []
+        skipped = 0
+        for it in items:
+            job = jobs.get(it["job_id"])
+            clip = next((c for c in (job or {}).get("clips", []) if c.get("id") == it["clip_id"]), None)
+            if not job or not clip:
+                skipped += 1
+                continue
+            prev = clip.get("n8n_drive") if isinstance(clip.get("n8n_drive"), dict) else None
+            if prev and prev.get("video_id") and prev.get("day") == it["scheduled_day"] and prev.get("bucket") == it["bucket"]:
+                skipped += 1
+                continue
+            pending.append((it, job, clip))
+        exported, errors = 0, []
+        total_pending = len(pending)
+        try:
+            for idx, (it, job, clip) in enumerate(pending, 1):
+                _transfer_set(
+                    target_uid,
+                    mode="n8n",
+                    title=it["title"][:90],
+                    bucket=it["bucket"],
+                    day=it["scheduled_day"],
+                    sent_bytes=0,
+                    total_bytes=0,
+                    item_index=idx,
+                    item_total=total_pending,
+                )
+                local_mp4 = ensure_local(job, clip)
+                if not local_mp4 or not local_mp4.is_file():
+                    errors.append(f"{it['clip_id']}: arquivo de vídeo indisponível localmente ou no Drive.")
+                    continue
+                clean_label = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", it["title"]).strip(" ._")[:68] or it["clip_id"]
+                hhmm = it["scheduled_time"].replace(":", "h")
+                stem = f"{hhmm}_{clean_label}_{it['clip_id']}"
+                def _prog(sent_b, tot_b, _it=it, _idx=idx):
+                    _transfer_set(
+                        target_uid,
+                        mode="n8n",
+                        title=_it["title"][:90],
+                        bucket=_it["bucket"],
+                        day=_it["scheduled_day"],
+                        sent_bytes=sent_b,
+                        total_bytes=tot_b,
+                        item_index=_idx,
+                        item_total=total_pending,
+                    )
+                try:
+                    fid = n8n_folder_for(cfg, it["scheduled_day"], is_short=it["is_short"])
+                    try:
+                        vid_info = upload_mp4(cfg, local_mp4, fid, f"{stem}.mp4", on_progress=_prog)
+                    except FolderGone:
+                        drop_folder_cache(cfg)
+                        fid = n8n_folder_for(cfg, it["scheduled_day"], is_short=it["is_short"])
+                        vid_info = upload_mp4(cfg, local_mp4, fid, f"{stem}.mp4", on_progress=_prog)
+                    cov_info = None
+                    cname = Path(str(clip.get("cover") or "")).name if clip.get("cover") else ""
+                    cov_path = (Path(job["dir"]) / "clips" / cname) if (cname and job.get("dir")) else None
+                    if cov_path and cov_path.is_file():
+                        cov_info = upload_bytes(cfg, cov_path.read_bytes(), fid, f"{stem}.jpg", mime="image/jpeg")
+                    sidecar = {
+                        **{k: v for k, v in it.items() if k not in ("drive", "n8n_drive")},
+                        "video_file": f"{stem}.mp4",
+                        "video_drive_id": vid_info["id"],
+                        "video_drive_url": vid_info["url"],
+                        "cover_file": f"{stem}.jpg" if cov_info else "",
+                        "cover_drive_id": cov_info["id"] if cov_info else "",
+                        "cover_drive_url": cov_info["url"] if cov_info else "",
+                        "folder_root": cfg["n8n_root"],
+                        "folder_path": f"{cfg['n8n_root']}/{it['scheduled_day']}/{it['bucket']}",
+                    }
+                    meta_info = upload_bytes(
+                        cfg,
+                        json.dumps(sidecar, ensure_ascii=False, indent=2).encode("utf-8"),
+                        fid,
+                        f"{stem}.json",
+                        mime="application/json",
+                    )
+                    with jobs._lock:
+                        clip["n8n_drive"] = {
+                            "video_id": vid_info["id"],
+                            "video_url": vid_info["url"],
+                            "cover_id": cov_info["id"] if cov_info else "",
+                            "meta_id": meta_info["id"],
+                            "folder_id": fid,
+                            "day": it["scheduled_day"],
+                            "bucket": it["bucket"],
+                            "at": time.time(),
+                        }
+                        jobs.save(job)
+                    with _lock:
+                        live = _cfg()
+                        live["n8n_exported_count"] = _nonneg_int(live.get("n8n_exported_count")) + 1
+                        live["last_error"] = ""
+                        _save(live)
+                    creators.log(job.get("creator"), f"Exportado para Google Drive N8N ({it['scheduled_day']}/{it['bucket']}): {it['title']}")
+                    exported += 1
+                except Exception as e:  # noqa: BLE001
+                    err = _redact(str(e), cfg)[:240]
+                    with _lock:
+                        live = _cfg()
+                        if live.get("connected"):
+                            live["last_error"] = err
+                            _save(live)
+                    errors.append(f"{it['clip_id']}: {err}")
+                    if "invalid_grant" in err.lower():
+                        break
+        finally:
+            _transfer_clear(target_uid)
+        ctx.bump(target_uid)
+        return {
+            "exported": exported,
+            "skipped": skipped,
+            "total_due": len(items),
+            "folder_root": cfg["n8n_root"],
+            "days_ahead": days,
+            "errors": errors[:5],
+        }
+
+
+def start_n8n_sync_async(uid: str = None, days_ahead: int = None, limit: int = 12, platform: str = "youtube") -> dict:
+    """Kick off N8N strategic Drive sync in a background thread so the UI can stream live upload progress."""
+    target_uid = uid or ctx.uid()
+    with ctx.as_user(target_uid):
+        cfg = _cfg()
+        if not (cfg.get("connected") and cfg.get("refresh_token")):
+            raise ValueError("Google Drive não está conectado. Reconecte em Configurações → Armazenamento.")
+        days = int(days_ahead if days_ahead is not None else cfg.get("n8n_days_ahead", DEFAULTS["n8n_days_ahead"]))
+        items = n8n_due_items(days=days, platform=platform, limit=limit)
+        with _lock:
+            if target_uid in _n8n_running:
+                return {"started": False, "already_running": True, "total_due": len(items), "folder_root": cfg["n8n_root"]}
+            _n8n_running.add(target_uid)
+        _transfer_set(
+            target_uid,
+            mode="n8n",
+            title="Preparando envio para o Google Drive…",
+            bucket="",
+            day="",
+            sent_bytes=0,
+            total_bytes=0,
+            item_index=0,
+            item_total=len(items),
+        )
+
+        def _worker():
+            try:
+                sync_n8n_strategy(target_uid, days_ahead=days, limit=limit, platform=platform)
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                with _lock:
+                    _n8n_running.discard(target_uid)
+                _transfer_clear(target_uid)
+
+        threading.Thread(target=_worker, daemon=True, name=f"gdrive-n8n-{target_uid[:8]}").start()
+        return {"started": True, "already_running": False, "total_due": len(items), "folder_root": cfg["n8n_root"]}
 
 
 # ------------------------------------------------------------------ On-demand local cache
@@ -1042,14 +1492,28 @@ def archive_one(uid: str, jid: str, cid: str, manual: bool = False) -> str:
             clean_label = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", raw_label).strip(" ._")[:80] or cid
             remote_name = f"{clean_label}_{jid[:15]}_{cid}.mp4"
 
+            def _arch_prog(sent_b, tot_b):
+                _transfer_set(
+                    uid,
+                    mode="archive",
+                    title=raw_label[:90],
+                    bucket="Longos" if (clip.get("format") == "16:9" or clip.get("clip_kind") == "long") else "Shorts",
+                    day="",
+                    sent_bytes=sent_b,
+                    total_bytes=tot_b,
+                    item_index=1,
+                    item_total=max(1, queued_for_me()),
+                )
+
             try:
+                _arch_prog(0, local.stat().st_size)
                 fid = folder_for(cfg, creator_name, ts=ts)
                 try:
-                    info = upload_mp4(cfg, local, fid, remote_name)
+                    info = upload_mp4(cfg, local, fid, remote_name, on_progress=_arch_prog)
                 except FolderGone:
                     drop_folder_cache(cfg)
                     fid = folder_for(cfg, creator_name, ts=ts)
-                    info = upload_mp4(cfg, local, fid, remote_name)
+                    info = upload_mp4(cfg, local, fid, remote_name, on_progress=_arch_prog)
             except Exception as e:  # noqa: BLE001
                 if not config.user_dir(uid).exists() or jobs.get(jid) is None:
                     return "skipped"
@@ -1146,6 +1610,7 @@ def archive_one(uid: str, jid: str, cid: str, manual: bool = False) -> str:
             ctx.bump(uid)
             return "archived"
     finally:
+        _transfer_clear(uid)
         removed = False
         with _lock:
             if key in _inflight:
@@ -1235,7 +1700,15 @@ def sweep_user(uid: str, now: float = None, force: bool = False) -> dict:
             storage._used["at"] = 0
             ctx.bump(uid)
 
-        return {"queued": queued, "cleaned": cleaned}
+        n8n_exported = 0
+        if cfg.get("n8n_enabled"):
+            try:
+                res_n8n = sync_n8n_strategy(uid, days_ahead=cfg.get("n8n_days_ahead", 2), limit=8)
+                n8n_exported = int(res_n8n.get("exported") or 0)
+            except Exception:  # noqa: BLE001
+                pass
+
+        return {"queued": queued, "cleaned": cleaned, "n8n_exported": n8n_exported}
 
 
 def sweep_all(now: float = None) -> dict:

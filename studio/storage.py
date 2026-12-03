@@ -93,12 +93,20 @@ def open_folder():
 
 _PICK = ("import tkinter as tk\nfrom tkinter import filedialog\nr = tk.Tk()\nr.withdraw()\nr.attributes('-topmost', True)\n"
          "print(filedialog.askdirectory(title='Choose where VICE CUT AI keeps its videos and clips') or '')\n")
+_PICK_PS = ("Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            "$d.Description = 'Escolha onde o ViceCut guarda videos e clipes'; "
+            "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }")
 
 
 def pick_folder() -> str:
     """The computer's own "choose a folder" window. Returns the folder, or "" if it was closed or cannot be shown."""
     try:
-        r = subprocess.run([sys.executable, "-c", _PICK], capture_output=True, text=True, timeout=600,
+        if config.FROZEN and sys.platform == "win32":
+            cmd = ["powershell", "-NoProfile", "-STA", "-Command", _PICK_PS]
+        else:
+            cmd = [sys.executable, "-c", _PICK]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -136,6 +144,7 @@ def change(path: str, move: bool = True) -> dict:
     data = {"path": str(new)}
     if move:
         data["move_from"] = str(old)
+    config.STORAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = config.STORAGE_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
     tmp.replace(config.STORAGE_FILE)

@@ -30,6 +30,7 @@ services:
       PEAKCUT_PUBLIC_URL: https://${PEAKCUT_DOMAIN:?set PEAKCUT_DOMAIN in .env}
       # On a server everyone signs in. Set PEAKCUT_ACCOUNTS=0 in .env only if the site is private to you.
       PEAKCUT_ACCOUNTS: ${PEAKCUT_ACCOUNTS:-1}
+      PEAKCUT_VOICE_URL: ${PEAKCUT_VOICE_URL:-http://voice:8770}
     volumes:
       - data:/data
       - ./secrets:/secrets:ro
@@ -45,6 +46,28 @@ services:
     cpus: ${PEAKCUT_CPUS:-0}
     cpu_shares: ${PEAKCUT_CPU_SHARES:-1024}
     oom_score_adj: ${PEAKCUT_OOM_SCORE_ADJ:-0}
+
+  # Optional isolated Pipecat voice microservice: add COMPOSE_PROFILES=voice (or combine with own-https)
+  # and set PEAKCUT_VOICE_ENABLED=1 in .env. Internal network only (no public port exposed).
+  voice:
+    profiles: ["voice"]
+    build:
+      context: .
+      dockerfile: voice_service/Dockerfile
+    restart: unless-stopped
+    depends_on: [app]
+    env_file: .env
+    environment:
+      PEAKCUT_DATA: /data
+      PEAKCUT_MODELS: /data/models
+      VOICE_SERVICE_HOST: 0.0.0.0
+      VOICE_SERVICE_PORT: 8770
+      VOICE_CORE_URL: http://app:8765
+    volumes:
+      - data:/data
+      - ./secrets:/secrets:ro
+    mem_limit: ${PEAKCUT_VOICE_MEM_LIMIT:-2g}
+    cpus: ${PEAKCUT_VOICE_CPUS:-2.0}
 
   # Only on a server PeakCut has to itself: add COMPOSE_PROFILES=own-https to .env and Caddy handles HTTPS.
   caddy:
