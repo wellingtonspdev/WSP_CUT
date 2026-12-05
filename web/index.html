@@ -16,7 +16,7 @@
   --frame:#06040F;--frame-2:rgba(255,255,255,.09);--frame-line:rgba(255,255,255,.13);--frame-text:#FFFFFF;--frame-dim:#D4CEE8;
   --bg:#090614;--surface:rgba(24,18,46,.76);--muted:rgba(37,28,68,.72);--line:rgba(255,255,255,.13);--line-2:rgba(255,255,255,.22);
   --text:#FFFFFF;--dim:#E0DBF2;--faint:#B8B0D2;
-  --good:#46F2DF;--good-soft:rgba(54,226,208,.20);--bad:#FF8096;--bad-soft:rgba(255,56,92,.24);--live:#FF2A54;
+  --good:#46F2DF;--good-soft:rgba(54,226,208,.20);--ok:#46F2DF;--warn:#FFB84D;--sub:#B8B0D2;--bad:#FF8096;--bad-soft:rgba(255,56,92,.24);--live:#FF2A54;
   --glass-blur:blur(26px) saturate(195%);--mat-blur:blur(18px) saturate(165%);
   --r-lg:20px;--r:14px;--r-sm:10px;
   color-scheme:dark;
@@ -88,18 +88,20 @@ main{background:var(--bg);margin:8px 8px 8px 0;border-radius:var(--r-lg);height:
 .vb span{flex:1;min-width:0}
 .vb b{color:#36E2D0}
 @media (max-width:640px){.vb{margin:10px 16px 0;flex-wrap:wrap}}
-.topbar .titles{flex:1;min-width:0}
+.topbar .titles{flex:1 1 200px;min-width:0}
+.topbar .titles h1,.topbar .titles .sub{overflow:hidden;text-overflow:ellipsis}
+.topbar .titles .sub{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}
 #tpic:empty{display:none}
 #tpic img,#tpic .avatar{width:42px;height:42px;border-radius:50%;object-fit:cover;display:block;font-size:15px}
 #tpic span.avatar{background:var(--brand-soft);color:var(--brand-deep);display:grid;place-items:center;font-weight:700}
 #tpic.live img,#tpic.live .avatar{padding:2px;background:var(--surface);border:2px solid var(--live)}
-.topbar.tabbed{border-color:var(--line)}
-.topbar.tabbed .titles{flex:0 1 auto;max-width:34%}
-.topbar.tabbed #actions{margin-left:auto}
+.topbar.tabbed{border-color:var(--line);gap:10px 14px}
+.topbar.tabbed .titles{flex:1 1 180px;min-width:0;max-width:none}
+.topbar.tabbed #actions{margin-left:auto;flex:none}
 .utabs:empty{display:none}
-.utabs{display:flex;gap:2px;padding:3px;background:var(--muted);border-radius:11px;overflow-x:auto;scrollbar-width:none}
-@media (min-width:761px){.topbar.tabbed{position:sticky}.topbar.tabbed .utabs{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}.topbar.tabbed .titles{max-width:calc(50% - 275px)}}
-@media (max-width:760px){.utabs{order:5;flex-basis:100%;margin:2px 0 0;position:relative}.topbar.tabbed .titles{max-width:none;flex:1}}
+.utabs{display:flex;gap:2px;padding:3px;background:var(--muted);border-radius:11px;overflow-x:auto;scrollbar-width:none;max-width:100%;flex:0 1 auto}
+@media (max-width:1360px){.topbar.tabbed .utabs{order:5;flex:1 0 100%;margin-top:2px}}
+@media (max-width:760px){.topbar .titles .sub{-webkit-line-clamp:2}.utabs{order:5;flex-basis:100%;margin:2px 0 0;position:relative}.topbar.tabbed .titles{max-width:none;flex:1}}
 .utabs .tabbtn{height:34px;padding:0 14px;border-radius:8px;background:transparent;color:var(--dim);font-size:13px;transition:background-color .18s ease,color .18s ease}
 .utabs .tabbtn:hover{background:#231B3E;color:var(--text)}
 .utabs .tabbtn::after{display:none}
@@ -850,11 +852,11 @@ dialog[open]{animation:fadein .16s ease}
   .app.mini .side-head .logo{display:block}.app.mini .side-head .mark{display:none}
   .app.mini .label,.app.mini .count,.app.mini .nav h4{display:revert}.app.mini .ai-card .ai-tx,.app.mini .me .who{display:flex}.app.mini .ai-card .ai-n{display:inline}.app.mini .me{flex-direction:row;padding:10px 4px 0 8px}.app.mini .ai-card{justify-content:flex-start;padding:12px;background:var(--frame-2)}
   .side-head .collapse{display:none}
-  main{margin:0;border-radius:0;height:100vh}
+  main{margin:0;border-radius:0;height:100vh;height:100dvh;scrollbar-gutter:auto;overflow-x:hidden}
   .icon-btn.menu{display:grid}
-  .topbar{padding:10px 16px;min-height:52px}
-  .hero{padding:32px 16px 40px}
-  .content{padding:20px 16px 56px}
+  .topbar{padding:10px 14px;min-height:52px}
+  .hero{padding:28px 14px 32px}
+  .content{padding:16px 14px 96px;max-width:100%}
   .editor{grid-template-columns:1fr;overflow:auto}.editor video{max-height:52vh}
 }
 @media (max-width:560px){.composer-bar .btn.primary{width:100%;height:42px}.topbar #actions .btn{height:34px;padding:0 10px;font-size:13px}.topbar h1{font-size:17px}.hero{padding:40px 14px 28px}.hero h2{font-size:26px}.hint{display:none}.tiles{gap:10px}.tile{padding:14px}.two{grid-template-columns:1fr}}
@@ -1192,7 +1194,7 @@ html[data-theme="light"] .app.mini .side-head .logo-light{display:none}
     background:linear-gradient(135deg,rgba(255,56,156,.94) 0%,rgba(224,17,116,.88) 58%,rgba(123,77,255,.86) 100%);
     color:#FFFFFF;font-weight:700;
   }
-  .mob-dock .mb-cnt{position:absolute;top:3px;right:14%;font-size:9.5px;font-weight:700;padding:0 5px;border-radius:999px;background:var(--brand);color:#fff;line-height:15px}
+  .mob-dock .mb-cnt{position:absolute;top:2px;right:10%;font-size:9px;font-weight:700;padding:0 4px;border-radius:999px;background:var(--brand);color:#fff;line-height:14px;pointer-events:none}
   .mob-dock button.on .mb-cnt{background:rgba(8,5,18,.48)}
 }
 
@@ -1203,7 +1205,7 @@ html[data-theme="light"]{
   --frame:#EAE6F6;--frame-2:rgba(20,14,42,.06);--frame-line:rgba(20,14,42,.10);--frame-text:#140F28;--frame-dim:#463E68;
   --bg:#F7F5FC;--surface:rgba(255,255,255,.88);--muted:rgba(241,237,252,.94);--line:rgba(20,14,42,.12);--line-2:rgba(20,14,42,.20);
   --text:#120D24;--dim:#3E355E;--faint:#655C88;
-  --good:#007C70;--good-soft:rgba(0,152,138,.13);--bad:#C9183B;--bad-soft:rgba(220,38,68,.12);--live:#DC1E3C;
+  --good:#007C70;--good-soft:rgba(0,152,138,.13);--ok:#007C70;--warn:#C47800;--sub:#524975;--bad:#C9183B;--bad-soft:rgba(220,38,68,.12);--live:#DC1E3C;
   color-scheme:light;
 }
 html[data-theme="light"] ::-webkit-scrollbar-thumb{background:#C8BFE2;border-color:#F7F5FC}
@@ -1399,15 +1401,16 @@ html[data-theme="light"] .vchat-foot{background:rgba(20,21,34,.03)}
 .rw-top b{font-size:13px;color:var(--brand-ink)}
 .rw-big{font-size:22px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--text);line-height:1.1}
 .rw-meta{font-size:12px;color:var(--dim);line-height:1.4}
-.cal-split{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:16px;align-items:start}
-.cal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
-.cal-nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.cal-split{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr);gap:16px;align-items:start}
+.cal-split>*,.card{min-width:0;max-width:100%}
+.cal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;min-width:0}
+.cal-nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .cal-nav h2{margin:0 6px;font-size:16px;text-transform:capitalize}
-.cal-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cal-filters select{width:auto;min-width:130px;height:32px;font-size:12.5px;padding:0 8px;background:var(--surface)}
+.cal-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;max-width:100%}
+.cal-filters select{width:auto;min-width:0;max-width:100%;flex:1 1 130px;height:32px;font-size:12.5px;padding:0 8px;background:var(--surface)}
 .cal-dow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:6px;font-size:11px;font-weight:700;color:var(--faint);text-align:center;text-transform:uppercase}
 .cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
-.cal-cell{min-height:82px;padding:6px;border-radius:10px;border:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;gap:4px;text-align:left;cursor:pointer;color:var(--text);font:inherit;transition:border-color .15s,background .15s}
+.cal-cell{min-height:82px;min-width:0;overflow:hidden;padding:6px;border-radius:10px;border:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;gap:4px;text-align:left;cursor:pointer;color:var(--text);font:inherit;transition:border-color .15s,background .15s}
 .cal-cell:hover{border-color:var(--brand);background:var(--muted)}
 .cal-cell.empty{background:transparent;border-color:transparent;cursor:default;pointer-events:none}
 .cal-cell.today{border-color:var(--ai);background:rgba(54,226,208,.07)}
@@ -1436,35 +1439,38 @@ html[data-theme="light"] .vchat-foot{background:rgba(20,21,34,.03)}
 .ov-rw-i{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:3px;cursor:pointer;text-align:left;color:var(--text);font:inherit}
 .ov-rw-i:hover{border-color:var(--brand)}
 /* Daily Reports tab */
-.rep-shell{display:grid;grid-template-columns:240px minmax(0,1fr);gap:14px;align-items:start}
-.rep-hist{display:flex;flex-direction:column;gap:6px;max-height:760px;overflow-y:auto;padding-right:2px}
-.rep-daybtn{width:100%;text-align:left;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--muted);color:var(--text);cursor:pointer;font:inherit;display:flex;flex-direction:column;gap:3px}
+.rep-shell{display:grid;grid-template-columns:240px minmax(0,1fr);gap:14px;align-items:start;min-width:0;max-width:100%}
+.rep-shell>*{min-width:0;max-width:100%}
+.rep-hist{display:flex;flex-direction:column;gap:6px;max-height:760px;overflow-y:auto;padding-right:2px;min-width:0;max-width:100%}
+.rep-daybtn{width:100%;text-align:left;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--muted);color:var(--text);cursor:pointer;font:inherit;display:flex;flex-direction:column;gap:3px;min-width:0}
 .rep-daybtn:hover{border-color:var(--brand)}
 .rep-daybtn.on{border-color:var(--brand);background:var(--brand-soft)}
 .rep-daybtn .rd-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px;font-weight:600}
 .rep-daybtn .rd-sub{font-size:11.5px;color:var(--sub);display:flex;gap:8px;flex-wrap:wrap}
-.rep-main{display:flex;flex-direction:column;gap:14px;min-width:0}
-.rep-exec{padding:14px 16px;border-radius:12px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:8px}
+.rep-main{display:flex;flex-direction:column;gap:14px;min-width:0;max-width:100%}
+.rep-main .card-head{flex-wrap:wrap;gap:10px}
+.rep-exec{padding:14px 16px;border-radius:12px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:8px;min-width:0;overflow-wrap:anywhere}
 .rep-exec h3{margin:0;font-size:15px;color:var(--brand-ink)}
 .rep-bullets{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:13.5px;line-height:1.45;color:var(--text)}
-.rep-adh{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
-.rep-adh-i{padding:10px 11px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:4px}
+.rep-adh{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;min-width:0}
+.rep-adh-i{padding:10px 11px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere}
 .rep-adh-i.ok{border-color:rgba(54,226,208,.45)}
 .rep-adh-i.warn{border-color:rgba(255,184,77,.5)}
 .rep-adh-i.bad{border-color:rgba(255,77,106,.55);background:var(--bad-soft)}
 .rep-adh-i b{font-size:12px}
 .rep-adh-i span{font-size:11.5px;color:var(--sub);line-height:1.35}
-.rep-platgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-.rep-plat{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:3px}
+.rep-platgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;min-width:0}
+.rep-plat{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:3px;min-width:0}
 .rep-plat b{font-size:13px}
 .rep-plat .rp-num{font-size:18px;font-weight:700;color:var(--brand-ink)}
 .rep-plat small{font-size:11.5px;color:var(--sub)}
-.rep-script{padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:8px}
+.rep-script{padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:8px;min-width:0;overflow-wrap:anywhere}
 .rep-script details summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--brand-ink)}
 .rep-ep-list{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
 .rep-ep-list li{padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:12.5px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .rep-chans{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-@media (max-width:980px){.rep-shell{grid-template-columns:1fr}.rep-hist{flex-direction:row;overflow-x:auto;max-height:none;padding-bottom:4px}.rep-daybtn{min-width:165px}.rep-adh{grid-template-columns:repeat(2,minmax(0,1fr))}.rep-platgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:980px){.rep-shell{grid-template-columns:minmax(0,1fr)}.rep-hist{flex-direction:row;overflow-x:auto;overflow-y:hidden;max-height:none;padding-bottom:6px}.rep-daybtn{flex:0 0 170px;width:170px}.rep-adh{grid-template-columns:repeat(2,minmax(0,1fr))}.rep-platgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:520px){.rep-adh,.rep-platgrid{grid-template-columns:1fr}}
 /* Setup Wizard (Desktop First-Run) */
 #setupdlg{width:min(760px,95vw);max-height:90vh;padding:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--text)}
 .swiz-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 22px;border-bottom:1px solid var(--line)}
@@ -1490,12 +1496,74 @@ html[data-theme="light"] .vchat-foot{background:rgba(20,21,34,.03)}
 .swiz-bar{height:8px;border-radius:999px;background:var(--line);overflow:hidden;margin-top:6px}
 .swiz-bar i{display:block;height:100%;background:var(--brand);transition:width .25s ease}
 @media (max-width:680px){.swiz-chk,.swiz-grid{grid-template-columns:1fr}}
-@media (max-width:980px){.rw-grid,.ov-rw,.sim-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cal-split{grid-template-columns:1fr}}
-@media (max-width:600px){.cal-cell{min-height:60px;padding:4px}.cal-tag{font-size:9px;padding:1px 3px}.rw-grid,.ov-rw,.sim-grid{grid-template-columns:1fr}}
+@media (max-width:980px){.rw-grid,.ov-rw,.sim-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cal-split{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:600px){.cal-dow,.cal-grid{gap:3px}.cal-cell{min-height:54px;padding:3px}.cal-tag{font-size:9px;padding:1px 3px}.cal-filters{width:100%}.cal-filters select{flex:1 1 120px}.rw-grid,.ov-rw,.sim-grid{grid-template-columns:1fr}}
 @media (max-width:760px){
   .vchat-fab{right:12px;bottom:76px;height:42px;padding:0 12px;font-size:.8rem}
   .vchat-panel{right:10px;left:10px;width:auto;bottom:124px;max-height:66vh}
 }
+/* Resource Telemetry & Cloud Cost Simulator (Settings -> Performance) */
+.mon-wrap{margin-top:18px;padding-top:18px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:14px}
+.mon-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.mon-head h3{margin:0;font-size:15px;letter-spacing:-.01em}
+.mon-head p{margin:2px 0 0;font-size:12px;color:var(--sub)}
+.mon-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mon-pills{display:flex;gap:4px;flex-wrap:wrap}
+.mon-pbtn{font:inherit;font-size:12px;font-weight:600;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--muted);color:var(--sub);cursor:pointer}
+.mon-pbtn:hover{border-color:var(--brand);color:var(--text)}
+.mon-pbtn.on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-ink)}
+.mon-acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.mon-live{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:12px;font-weight:600;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:var(--muted);color:var(--sub);cursor:pointer}
+.mon-live.on{border-color:rgba(54,226,208,.5);color:var(--ok)}
+.mon-dot{width:7px;height:7px;border-radius:50%;background:var(--sub)}
+.mon-live.on .mon-dot{background:var(--ok)}
+.mon-custom{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--muted)}
+.mon-custom label{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--sub)}
+.mon-custom input{font:inherit;font-size:12.5px;padding:5px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text)}
+.mon-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.mon-kpi{padding:12px 13px;border-radius:12px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:6px;min-width:0}
+.mon-kpi-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.mon-kpi-lbl{font-size:11.5px;font-weight:600;color:var(--sub);text-transform:uppercase;letter-spacing:.03em}
+.mon-kpi-val{font-size:21px;font-weight:700;letter-spacing:-.02em;line-height:1.1;color:var(--text)}
+.mon-kpi-sub{font-size:11.5px;color:var(--sub);line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+.mon-meter{height:6px;border-radius:999px;background:var(--line);overflow:hidden}
+.mon-meter i{display:block;height:100%;border-radius:999px;transition:width .25s ease}
+.mon-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mon-chart-card{padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:8px;min-width:0}
+.mon-chart-card.wide{grid-column:1 / -1}
+.mon-ch-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mon-ch-hd b{font-size:13px}
+.mon-ch-read{font-size:11.5px;color:var(--sub);font-variant-numeric:tabular-nums}
+.mon-ch-leg{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--sub)}
+.mon-ch-leg span{display:inline-flex;align-items:center;gap:5px}
+.mon-ch-leg i{display:inline-block;width:10px;height:3px;border-radius:2px}
+.mon-svg-box{position:relative;width:100%}
+.mon-svg{width:100%;height:150px;display:block;overflow:visible}
+.mon-svg text{fill:var(--sub);font-size:10px;font-family:inherit}
+.mon-tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--muted)}
+.mon-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.mon-tbl th,.mon-tbl td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.mon-tbl th{font-size:11px;text-transform:uppercase;letter-spacing:.03em;color:var(--sub);font-weight:600}
+.mon-tbl tr:last-child td{border-bottom:none}
+.mon-cloud{padding:14px 16px;border-radius:12px;border:1px solid var(--line);background:var(--muted);display:flex;flex-direction:column;gap:12px}
+.mon-cloud-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.mon-cloud-hd h4{margin:0;font-size:14px}
+.mon-cloud-hd p{margin:3px 0 0;font-size:12px;color:var(--sub)}
+.mon-fx{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--sub)}
+.mon-fx input{width:74px;font:inherit;font-size:12.5px;padding:4px 7px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text);text-align:right}
+.mon-spec-row{display:flex;gap:8px;flex-wrap:wrap}
+.mon-spec-tag{font-size:12px;padding:4px 9px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text)}
+.mon-tiers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.mon-tier{padding:12px 13px;border-radius:10px;border:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;gap:5px}
+.mon-tier.rec{border-color:var(--brand)}
+.mon-tier-top{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.mon-tier-top b{font-size:13px}
+.mon-price{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-top:2px}
+.mon-price strong{font-size:18px;color:var(--brand-ink);font-variant-numeric:tabular-nums}
+.mon-price span{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+.mon-tier small{font-size:11.5px;color:var(--sub);line-height:1.38}
+@media (max-width:980px){.mon-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.mon-charts,.mon-tiers{grid-template-columns:1fr}}
+@media (max-width:560px){.mon-kpis{grid-template-columns:1fr}}
 /* Accessibility: Reduced Transparency */
 @media (prefers-reduced-transparency:reduce){
   .side,.topbar,.composer,dialog,.pop,.pick-menu,.savebar,#selbar,.toast,.ntoast,.vb,.tr-card,.mob-dock,.vchat-fab,.vchat-panel{
@@ -1914,14 +1982,17 @@ async function openBell() {
 }
 async function markRead() { try { await send("/api/notifications/read"); S.status.unread = 0; drawShell(); } catch {} }
 const isLight = () => document.documentElement.dataset.theme === "light";
+const gaStatic = () => (S.perf?.webgl_animation || "static") !== "full";
+function mountHomeAscii(lt) {
+  if (!window.GradientASCII || !$("#appAscii")) return;
+  if (window._gaStop) { window._gaStop(); window._gaStop = null; }
+  try { window._gaStop = GradientASCII($("#appAscii"), {colors: ["#FF2E93", "#6E39F6", "#36E2D0", "#B842F5", "#FF6E50"], shape: "horizon", lightMode: !!lt, cellSize: 16, density: 0.72, glyphOpacity: lt ? 0.14 : 0.22, gradientOpacity: lt ? 0.14 : 0.22, glow: 0.08, grain: 0.03, fps: 24, dpr: 1, mouseInteraction: false, clickEffect: "none", staticAfterIntro: gaStatic()}); } catch {}
+}
 function toggleTheme() {
   const nxt = isLight() ? "dark" : "light";
   document.documentElement.dataset.theme = nxt;
   try { localStorage.setItem("vc_theme", nxt); } catch {}
-  if (S.view === "overview" && window.GradientASCII) {
-    if (window._gaStop) { window._gaStop(); window._gaStop = null; }
-    try { window._gaStop = GradientASCII($("#appAscii"), {colors: ["#FF2E93", "#6E39F6", "#36E2D0", "#B842F5", "#FF6E50"], shape: "horizon", lightMode: nxt === "light", cellSize: 16, density: 0.72, glyphOpacity: nxt === "light" ? 0.14 : 0.22, gradientOpacity: nxt === "light" ? 0.14 : 0.22, glow: 0.08, grain: 0.03, fps: 24, dpr: 1, mouseInteraction: false, clickEffect: "none"}); } catch {}
-  }
+  if (S.view === "overview") mountHomeAscii(nxt === "light");
   drawShell();
 }
 async function openRemoteDlg(mode = "auto") {
@@ -1940,7 +2011,11 @@ async function openRemoteDlg(mode = "auto") {
         <div class="qr-card">${r.qr_svg}</div>
         <div class="qr-url"><code>${esc(r.active_url)}</code><button class="btn sm" type="button" data-act="copytext" data-t="${esc(r.active_url)}">${ic("copy")}Copiar</button></div>
       </div>
-      ${r.cloudflared_installed ? `<div class="row" style="justify-content:center"><button class="btn sm" type="button" data-act="starttunnel">${ic("radio")}${r.tunnel_active ? "Gerar novo túnel HTTPS" : "Iniciar Túnel Cloudflare agora"}</button></div>` : ""}
+      ${r.cloudflared_installed ? `<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap">
+        <button class="btn sm${r.tunnel_active ? "" : " primary"}" type="button" data-act="starttunnel">${ic("radio")}${r.tunnel_active ? "Renovar túnel HTTPS" : "Ativar Túnel Cloudflare (Sob demanda)"}</button>
+        ${r.tunnel_active ? `<button class="btn sm ghost" type="button" data-act="stoptunnel">${ic("x")}Desativar Túnel</button>` : ""}
+      </div>` : ""}
+      <p class="sub" style="text-align:center;margin:0">${r.tunnel_active ? "Túnel ligado sob demanda. Desative quando terminar no celular para economizar recursos." : "Túnel desligado em repouso (0 MB RAM / 0% CPU). Ative só quando precisar acessar pelo celular."}</p>
       ${!r.accounts_on && r.tunnel_active ? `<div class="note" style="margin:0">${ic("warn")}<span><b>Dica de segurança:</b> o modo sem login (<code>PEAKCUT_ACCOUNTS=0</code>) está ativo — só compartilhe este QR Code com quem puder controlar sua instância.</span></div>` : ""}
     </div>`;
   } catch (e) { dlg.innerHTML = `<div class="dlg"><h2>Acesso Mobile</h2><p class="err">${esc(e.message)}</p><div class="dlg-foot"><button class="btn" type="button" data-act="closeform">Fechar</button></div></div>`; }
@@ -2180,6 +2255,7 @@ function remember(v, tab, how = "push") {
 }
 addEventListener("popstate", () => { const [v, tab] = fromPath(location.pathname); go(v, tab, true); });
 function go(v, tab, fromHistory) {
+  stopPerfMonitor();
   if (v.startsWith("c:") && !S.creators.some(c => "c:" + c.id === v)) v = "overview";
   S.view = v; if (tab) S.ctab = tab; else if (!v.startsWith("c:")) S.ctab = "clips";
   if (v === "settings") S.stab = setTabs().some(x => x[0] === tab) ? tab : setTabs()[0][0];
@@ -2199,7 +2275,7 @@ function go(v, tab, fromHistory) {
   else if (v === "usage") { view.innerHTML = `<div id="usage"></div>`; loadUsage(); }
   else view.innerHTML = `<div id="stream"></div><div id="cbody"></div>`;   // the live player stays put across tabs: no restart, no rebuffer
   if ($("#add")) drawAdd(v === "overview" ? "hero" : "compact");
-  if (v === "overview" && window.GradientASCII) { const lt = isLight(); try { window._gaStop = GradientASCII($("#appAscii"), {colors: ["#FF2E93", "#6E39F6", "#36E2D0", "#B842F5", "#FF6E50"], shape: "horizon", lightMode: lt, cellSize: 16, density: 0.72, glyphOpacity: lt ? 0.14 : 0.22, gradientOpacity: lt ? 0.14 : 0.22, glow: 0.08, grain: 0.03, fps: 24, dpr: 1, mouseInteraction: false, clickEffect: "none"}); } catch {} }
+  if (v === "overview") mountHomeAscii(isLight());
   if (v === "settings") drawSettings();
   if (v.startsWith("c:")) setTab(S.ctab);
   $("#main").scrollTo(0, 0); render();
@@ -4006,12 +4082,12 @@ function drawUsage() {
 /* ============================================================ settings */
 // With sign-in off there is no profile or password to manage. The AI section is for whoever runs the server.
 const setTabs = () => [
-  ...(S.status.user?.is_admin ? [["ai", "AI", "bolt", "Your AI service, model and key"]] : []),
-  ...(S.status.accounts === false ? [] : [["profile", "Profile", "user", "Your name, email and how you sign in"],
-                                          ["security", "Security", "lock", "Password and signing out"]]),
+  ...(S.status.user?.is_admin ? [["ai", "IA & Modelos", "bolt", "Provedor, chaves e modelos de IA"]] : []),
+  ...(S.status.accounts === false ? [] : [["profile", "Perfil", "user", "Nome, e-mail e método de acesso"],
+                                          ["security", "Segurança", "lock", "Senha e sessões ativas"]]),
   ["covers", "Capa Padrão & Mobile", "image", "Identidade visual única e QR Code remoto"],
-  ["apps", "Connected apps", "plug", "Where your clips get posted"],
-  ["storage", "Storage", "folder", "Where videos and clips are kept"]];
+  ["apps", "Apps Conectados", "plug", "YouTube, Instagram e TikTok"],
+  ["storage", "Desempenho & Disco", "folder", "CPU/GPU, nuvem, pasta local e Drive"]];
 function aiHints(changed) {
   const k = S.ai, sel = $("#ai_provider"); if (!k || !sel) return;
   const pv = k.providers.find(x => x.id === sel.value) || k.providers[0], prof = k.saved_profiles?.[pv.id];
@@ -4140,12 +4216,263 @@ function renderAiChecks(checks, prog) {
     </div>`;
   }).join("")}</div>`;
 }
+const MON = {period: "1h", start: "", end: "", usdBrl: 5.80, live: true, timer: null, data: null, loading: false, err: ""};
+function stopPerfMonitor() {
+  if (MON.timer) { clearInterval(MON.timer); MON.timer = null; }
+}
+function _monQs(extra = {}) {
+  const p = new URLSearchParams();
+  p.set("period", extra.period || MON.period || "1h");
+  if ((extra.period || MON.period) === "custom") {
+    if (MON.start) p.set("start", MON.start);
+    if (MON.end) p.set("end", MON.end);
+  }
+  p.set("usd_brl", String(MON.usdBrl || 5.80));
+  if (extra.format) p.set("format", extra.format);
+  return p.toString();
+}
+function _monFmtTime(ts, spanHours) {
+  const d = new Date((ts || 0) * 1000);
+  if (spanHours > 36) return d.toLocaleDateString("pt-BR", {day: "2-digit", month: "2-digit"}) + " " + d.toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
+  if (spanHours <= 1.2) return d.toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+  return d.toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
+}
+function _monChartSvg(id, rows, seriesCfg, p95Val, spanHours) {
+  const W = 520, H = 150, padL = 34, padR = 10, padT = 10, padB = 22;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  if (!rows || !rows.length) {
+    return `<div class="sub" style="padding:26px 0;text-align:center">Coletando primeiras amostras…</div>`;
+  }
+  const pts = rows.length === 1 ? [rows[0], rows[0]] : rows;
+  const xAt = i => padL + (i / Math.max(1, pts.length - 1)) * pw;
+  const yAt = v => padT + ph - (Math.max(0, Math.min(100, Number(v) || 0)) / 100) * ph;
+  const grid = [0, 25, 50, 75, 100].map(g => {
+    const y = yAt(g).toFixed(1);
+    return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--line)" stroke-width="1" stroke-dasharray="${g === 0 ? "" : "2 3"}"/><text x="${padL - 5}" y="${(Number(y) + 3).toFixed(1)}" text-anchor="end">${g}%</text>`;
+  }).join("");
+  const xTicks = [0, Math.floor((pts.length - 1) / 2), pts.length - 1].filter((v, i, a) => a.indexOf(v) === i).map(idx => {
+    const x = xAt(idx).toFixed(1);
+    const anc = idx === 0 ? "start" : idx === pts.length - 1 ? "end" : "middle";
+    return `<text x="${x}" y="${H - 5}" text-anchor="${anc}">${esc(_monFmtTime(pts[idx].t, spanHours))}</text>`;
+  }).join("");
+  let paths = "";
+  for (const sc of seriesCfg) {
+    const valid = pts.map((r, i) => [i, Number(r[sc.key])]).filter(([, v]) => Number.isFinite(v) && v >= 0);
+    if (!valid.length) continue;
+    const dLine = valid.map(([i, v], k) => `${k === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(" ");
+    if (sc.fill) {
+      const firstX = xAt(valid[0][0]).toFixed(1), lastX = xAt(valid[valid.length - 1][0]).toFixed(1), baseY = (padT + ph).toFixed(1);
+      paths += `<path d="${dLine} L${lastX},${baseY} L${firstX},${baseY} Z" fill="${sc.color}" fill-opacity="0.14"/>`;
+    }
+    paths += `<path d="${dLine}" fill="none" stroke="${sc.color}" stroke-width="${sc.width || 2}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }
+  const p95Line = Number.isFinite(p95Val) && p95Val > 0
+    ? `<line x1="${padL}" y1="${yAt(p95Val).toFixed(1)}" x2="${W - padR}" y2="${yAt(p95Val).toFixed(1)}" stroke="var(--warn)" stroke-width="1.2" stroke-dasharray="4 3"/>` : "";
+  return `<div class="mon-svg-box" data-monchart="${esc(id)}">
+    <svg class="mon-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(id)}">
+      ${grid}${p95Line}${paths}${xTicks}
+      <line class="mon-xhair" x1="0" y1="${padT}" x2="0" y2="${padT + ph}" stroke="var(--text)" stroke-opacity="0.35" stroke-width="1" style="display:none"/>
+    </svg></div>`;
+}
+function _monBindHover(box) {
+  const data = MON.data;
+  if (!box || !data?.series?.length) return;
+  const rows = data.series;
+  const span = data.summary?.span_hours || 1;
+  $$("[data-monchart]", box).forEach(wrap => {
+    const id = wrap.dataset.monchart;
+    const svg = $(".mon-svg", wrap);
+    const xh = $(".mon-xhair", svg);
+    const read = $(`[data-monread="${id}"]`, box);
+    if (!svg || !read) return;
+    const origText = read.dataset.orig || read.textContent;
+    read.dataset.orig = origText;
+    svg.onmousemove = ev => {
+      const rect = svg.getBoundingClientRect();
+      const rel = Math.max(0, Math.min(1, (ev.clientX - rect.left - rect.width * (34 / 520)) / Math.max(1, rect.width * (476 / 520))));
+      const idx = Math.min(rows.length - 1, Math.max(0, Math.round(rel * (rows.length - 1))));
+      const r = rows[idx];
+      if (xh) { xh.setAttribute("x1", (34 + rel * 476).toFixed(1)); xh.setAttribute("x2", (34 + rel * 476).toFixed(1)); xh.style.display = ""; }
+      const ts = _monFmtTime(r.t, span);
+      if (id === "cpu") read.textContent = `${ts} · Total ${r.cpu_pct}% · ViceCut ${r.proc_cpu_pct}%`;
+      else if (id === "gpu") read.textContent = `${ts} · GPU ${r.gpu_pct >= 0 ? r.gpu_pct + "%" : "N/D"} · Encode ${r.gpu_enc_pct >= 0 ? r.gpu_enc_pct + "%" : "N/D"} · Mem ${Math.round(r.gpu_mem_mb || 0)} MB`;
+      else read.textContent = `${ts} · RAM ${r.ram_pct}% (${r.ram_used_gb} GB) · ViceCut ${Math.round(r.proc_ram_mb || 0)} MB`;
+    };
+    svg.onmouseleave = () => {
+      if (xh) xh.style.display = "none";
+      read.textContent = origText;
+    };
+  });
+}
+function _monColor(pct) {
+  return pct >= 85 ? "var(--bad)" : pct >= 65 ? "var(--warn)" : "var(--brand)";
+}
+function drawPerfMonitor() {
+  const box = $("#perfmon");
+  if (!box) return;
+  if (MON.err && !MON.data) {
+    box.innerHTML = `<div class="note">${ic("warn")}<span>Não foi possível carregar telemetria: ${esc(MON.err)}</span></div>`;
+    return;
+  }
+  const d = MON.data;
+  if (!d) {
+    box.innerHTML = `<div class="set-load">Carregando telemetria da máquina…</div>`;
+    return;
+  }
+  const cur = d.current || {}, hw = d.hardware || {}, sum = d.summary || {}, cl = d.cloud || {}, rows = d.series || [];
+  const pct = n => `${Number(n || 0).toFixed(1)}%`;
+  const brl = n => Number(n || 0).toLocaleString("pt-BR", {style: "currency", currency: "BRL"});
+  const usd = n => `US$ ${Number(n || 0).toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+  const diskFree = Math.max(0, (cur.disk_total_gb || 0) - (cur.disk_used_gb || 0));
+  const diskPct = cur.disk_total_gb ? Math.min(100, (cur.disk_used_gb / cur.disk_total_gb) * 100) : 0;
+  const gpuOk = (cur.gpu_pct ?? -1) >= 0;
+  const encOk = (cur.gpu_enc_pct ?? -1) >= 0;
+  const periods = [["15m", "15 min"], ["1h", "1 hora"], ["6h", "6 horas"], ["24h", "24 horas"], ["7d", "7 dias"], ["30d", "30 dias"], ["custom", "Período"]];
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const weekIso = new Date(Date.now() - 6 * 86400 * 1000).toISOString().slice(0, 10);
+  const stVal = MON.start || weekIso, enVal = MON.end || todayIso;
+
+  const customRow = MON.period === "custom" ? `<div class="mon-custom">
+      <label>Início<input type="date" id="mon_start" value="${esc(stVal)}"></label>
+      <label>Fim<input type="date" id="mon_end" value="${esc(enVal)}"></label>
+      <button class="btn sm primary" type="button" data-act="monapply">Aplicar período</button>
+    </div>` : "";
+
+  const kpis = `<div class="mon-kpis">
+      <div class="mon-kpi">
+        <div class="mon-kpi-top"><span class="mon-kpi-lbl">CPU Máquina</span><span class="pill">${hw.cpu_cores || "?"} vCPU</span></div>
+        <div class="mon-kpi-val">${pct(cur.cpu_pct)}</div>
+        <div class="mon-meter"><i style="width:${Math.min(100, cur.cpu_pct || 0)}%;background:${_monColor(cur.cpu_pct || 0)}"></i></div>
+        <div class="mon-kpi-sub" title="ViceCut: ${pct(cur.proc_cpu_pct)} · P95: ${pct(sum.cpu_pct?.p95)}">ViceCut: <b>${pct(cur.proc_cpu_pct)}</b> · P95: ${pct(sum.cpu_pct?.p95)}</div>
+      </div>
+      <div class="mon-kpi">
+        <div class="mon-kpi-top"><span class="mon-kpi-lbl">GPU &amp; Vídeo</span><span class="pill">${esc(hw.hw_encoder || "CPU")}</span></div>
+        <div class="mon-kpi-val">${gpuOk ? pct(cur.gpu_pct) : "N/D"}</div>
+        <div class="mon-meter"><i style="width:${gpuOk ? Math.min(100, cur.gpu_pct || 0) : 0}%;background:#9B6BFF"></i></div>
+        <div class="mon-kpi-sub" title="${esc(hw.gpu_name || "")}">Encode: <b>${encOk ? pct(cur.gpu_enc_pct) : "N/D"}</b> · Mem: ${Math.round(cur.gpu_mem_mb || 0)} MB${cur.gpu_temp_c > 0 ? ` · ${Math.round(cur.gpu_temp_c)}°C` : ""}</div>
+      </div>
+      <div class="mon-kpi">
+        <div class="mon-kpi-top"><span class="mon-kpi-lbl">Memória RAM</span><span class="pill">${Number(cur.ram_total_gb || 0).toFixed(0)} GB</span></div>
+        <div class="mon-kpi-val">${pct(cur.ram_pct)}</div>
+        <div class="mon-meter"><i style="width:${Math.min(100, cur.ram_pct || 0)}%;background:${_monColor(cur.ram_pct || 0)}"></i></div>
+        <div class="mon-kpi-sub">${Number(cur.ram_used_gb || 0).toFixed(1)} GB usados · ViceCut: <b>${Math.round(cur.proc_ram_mb || 0)} MB</b></div>
+      </div>
+      <div class="mon-kpi">
+        <div class="mon-kpi-top"><span class="mon-kpi-lbl">Disco &amp; Carga</span><span class="pill ${cur.active_jobs || cur.active_lives ? "ok" : ""}">${(cur.active_jobs || 0) + (cur.active_lives || 0)} ativo(s)</span></div>
+        <div class="mon-kpi-val">${diskFree.toFixed(0)} GB</div>
+        <div class="mon-meter"><i style="width:${diskPct.toFixed(0)}%;background:${_monColor(diskPct)}"></i></div>
+        <div class="mon-kpi-sub">Livres de ${Number(cur.disk_total_gb || 0).toFixed(0)} GB · Jobs: <b>${cur.active_jobs || 0}</b> · Lives: <b>${cur.active_lives || 0}</b></div>
+      </div>
+    </div>`;
+
+  const charts = `<div class="mon-charts">
+      <div class="mon-chart-card">
+        <div class="mon-ch-hd"><b>CPU — Sistema vs ViceCut (%)</b><span class="mon-ch-read" data-monread="cpu">Média ${pct(sum.cpu_pct?.avg)} · P95 ${pct(sum.cpu_pct?.p95)} · Pico ${pct(sum.cpu_pct?.max)}</span></div>
+        <div class="mon-ch-leg"><span><i style="background:#36E2D0"></i>Sistema</span><span><i style="background:#FF2E93"></i>ViceCut</span><span><i style="background:var(--warn)"></i>P95 (${pct(sum.cpu_pct?.p95)})</span></div>
+        ${_monChartSvg("cpu", rows, [{key: "cpu_pct", color: "#36E2D0", fill: true}, {key: "proc_cpu_pct", color: "#FF2E93", width: 1.8}], sum.cpu_pct?.p95, sum.span_hours)}
+      </div>
+      <div class="mon-chart-card">
+        <div class="mon-ch-hd"><b>GPU &amp; Video Encode (%)</b><span class="mon-ch-read" data-monread="gpu">${sum.gpu_available ? `Média ${pct(sum.gpu_pct?.avg)} · P95 ${pct(sum.gpu_pct?.p95)} · Encode P95 ${pct(sum.gpu_enc_pct?.p95)}` : "Sem sensor GPU ativo"}</span></div>
+        <div class="mon-ch-leg"><span><i style="background:#9B6BFF"></i>GPU Total</span><span><i style="background:#FFB84D"></i>Video Encode</span><span><i style="background:var(--warn)"></i>P95</span></div>
+        ${_monChartSvg("gpu", rows, [{key: "gpu_pct", color: "#9B6BFF", fill: true}, {key: "gpu_enc_pct", color: "#FFB84D", width: 1.8}], sum.gpu_pct?.p95, sum.span_hours)}
+      </div>
+      <div class="mon-chart-card wide">
+        <div class="mon-ch-hd"><b>Memória RAM (%)</b><span class="mon-ch-read" data-monread="ram">Média ${pct(sum.ram_pct?.avg)} (${Number(sum.ram_used_gb?.avg || 0).toFixed(1)} GB) · P95 ${pct(sum.ram_pct?.p95)} · ViceCut P95 ${Math.round(sum.proc_ram_mb?.p95 || 0)} MB</span></div>
+        <div class="mon-ch-leg"><span><i style="background:#FF8A4C"></i>RAM Sistema (%)</span><span><i style="background:var(--warn)"></i>P95 (${pct(sum.ram_pct?.p95)})</span></div>
+        ${_monChartSvg("ram", rows, [{key: "ram_pct", color: "#FF8A4C", fill: true}], sum.ram_pct?.p95, sum.span_hours)}
+      </div>
+    </div>`;
+
+  const tblRow = (lbl, st, unit = "%") => `<tr><td>${lbl}</td><td>${Number(st?.avg || 0).toFixed(1)}${unit}</td><td><b>${Number(st?.p95 || 0).toFixed(1)}${unit}</b></td><td>${Number(st?.max || 0).toFixed(1)}${unit}</td><td>${Number(st?.last || 0).toFixed(1)}${unit}</td></tr>`;
+  const statsTbl = `<div class="mon-tbl-wrap"><table class="mon-tbl">
+      <thead><tr><th>Recurso (${esc(d.start_iso || "")} → ${esc(d.end_iso || "")})</th><th>Média</th><th>P95 (Base Nuvem)</th><th>Pico</th><th>Atual</th></tr></thead>
+      <tbody>
+        ${tblRow("CPU Total da Máquina", sum.cpu_pct, "%")}
+        ${tblRow("CPU Processo ViceCut", sum.proc_cpu_pct, "%")}
+        ${sum.gpu_available ? tblRow("GPU Total (" + esc(hw.gpu_name || "GPU") + ")", sum.gpu_pct, "%") : ""}
+        ${sum.gpu_available ? tblRow("GPU Video Encode (FFmpeg)", sum.gpu_enc_pct, "%") : ""}
+        ${tblRow("Memória RAM Sistema", sum.ram_pct, "%")}
+        ${tblRow("Memória Processo ViceCut", sum.proc_ram_mb, " MB")}
+      </tbody></table></div>
+    <p class="sub" style="margin:0">Amostras no período: <b>${(sum.samples_count || 0).toLocaleString("pt-BR")}</b> · Tempo em carga ativa: <b>${pct(sum.active_time_pct)}</b> · Carga alta (&ge;75% CPU / 85% RAM): <b>${pct(sum.high_load_pct)}</b>${hw.gpu_name ? ` · Hardware: <b>${esc(hw.gpu_name)}</b>` : ""}</p>`;
+
+  const rspec = cl.recommended_spec || {};
+  const cloudBox = `<div class="mon-cloud">
+      <div class="mon-cloud-hd">
+        <div>
+          <h4>Simulador de Custos na Nuvem (baseado no uso real medido)</h4>
+          <p>Dimensionamento calculado pelo P95 + 25% de folga e tempo ativo real no período selecionado.</p>
+        </div>
+        <div class="mon-fx">
+          <label for="mon_fx">USD → BRL</label>
+          <input id="mon_fx" type="number" step="0.05" min="1" max="20" value="${Number(cl.usd_brl || MON.usdBrl || 5.8).toFixed(2)}">
+          <button class="btn sm" type="button" data-act="monapply">Recalcular</button>
+        </div>
+      </div>
+      <div class="mon-spec-row">
+        <span class="mon-spec-tag"><b>${rspec.vcpu || 4}</b> vCPU</span>
+        <span class="mon-spec-tag"><b>${rspec.ram_gb || 8} GB</b> RAM</span>
+        <span class="mon-spec-tag"><b>${rspec.disk_gb || 120} GB</b> SSD</span>
+        <span class="mon-spec-tag">GPU dedicada: <b>${rspec.needs_gpu ? "Recomendada" : "Opcional (CPU atende)"}</b></span>
+        <span class="mon-spec-tag">Horas ativas est.: <b>~${rspec.active_hours_mo || 220}h/mês</b></span>
+      </div>
+      <div class="mon-tiers">
+        ${(cl.options || []).map(o => `<div class="mon-tier ${o.recommended ? "rec" : ""}">
+          <div class="mon-tier-top"><b>${esc(o.name)}</b>${o.recommended ? `<span class="pill ok">Recomendado</span>` : `<span class="pill">${o.hours_mo}h/mês</span>`}</div>
+          <div class="mon-price"><strong>${brl(o.brl_mo)}/mês</strong><span>${usd(o.usd_mo)}/mês</span></div>
+          <small><b>${esc(o.spec)}</b></small>
+          <small>${esc(o.note)}</small>
+        </div>`).join("")}
+      </div>
+      <p class="sub" style="margin:0">${esc(cl.disclaimer || "")}</p>
+    </div>`;
+
+  box.innerHTML = `<div class="mon-head">
+      <div><h3>Monitoramento da Máquina &amp; Desempenho em Tempo Real</h3><p>Acompanhe CPU, GPU, RAM e Disco localmente (histórico salvo por 90 dias em SQLite) e exporte por período.</p></div>
+    </div>
+    <div class="mon-bar">
+      <div class="mon-pills" role="group" aria-label="Período de monitoramento">${periods.map(([k, l]) => `<button type="button" class="mon-pbtn ${MON.period === k ? "on" : ""}" data-act="monperiod" data-p="${k}">${l}</button>`).join("")}</div>
+      <div class="mon-acts">
+        <button type="button" class="mon-live ${MON.live ? "on" : ""}" data-act="monlive" title="Alternar atualização automática a cada 5s"><i class="mon-dot"></i>${MON.live ? "Ao vivo · 5s" : "Pausado"}</button>
+        <button type="button" class="btn sm" data-act="monexport" data-fmt="csv">${ic("down")}CSV</button>
+        <button type="button" class="btn sm" data-act="monexport" data-fmt="json">${ic("down")}JSON</button>
+      </div>
+    </div>
+    ${customRow}${kpis}${charts}${statsTbl}${cloudBox}`;
+  _monBindHover(box);
+}
+async function loadPerfMonitor(silent = false) {
+  if (!$("#perfmon")) return stopPerfMonitor();
+  if (MON.loading) return;
+  MON.loading = true;
+  if (!silent) MON.err = "";
+  try {
+    MON.data = await api("/api/metrics/history?" + _monQs());
+    MON.err = "";
+    drawPerfMonitor();
+  } catch (err) {
+    MON.err = err?.message || String(err);
+    if (!silent) drawPerfMonitor();
+  } finally {
+    MON.loading = false;
+  }
+  if (MON.live && !MON.timer && $("#perfmon")) {
+    MON.timer = setInterval(() => {
+      if (S.view !== "settings" || S.stab !== "storage" || !$("#perfmon")) return stopPerfMonitor();
+      if (document.hidden || !MON.live) return;
+      loadPerfMonitor(true);
+    }, 5000);
+  }
+}
 async function drawSettings() {
+  stopPerfMonitor();
   const box = $("#sform"); if (!box) return;
   const tab = S.stab || setTabs()[0][0], me = S.status.user;
   box.innerHTML = `<div class="set-layout"><nav class="set-nav" aria-label="Settings sections">${setTabs().map(([k, l, i, h]) =>
       `<a href="${pathFor("settings", k)}" class="set-link ${k === tab ? "on" : ""}" data-act="settab" data-k="${k}">${ic(i)}<span><b>${l}</b><small>${h}</small></span></a>`).join("")}</nav>
     <div class="set-body" id="setbody"><div class="set-load">Loading…</div></div></div>`;
+  const activeTabEl = $(".set-link.on", box);
+  if (activeTabEl && innerWidth <= 860) activeTabEl.scrollIntoView({inline: "center", block: "nearest"});
   const body = $("#setbody");
   try {
     if (tab === "ai") {
@@ -4227,8 +4554,17 @@ async function drawSettings() {
       if (admin) {
         const s = S.stor = await api("/api/storage");
         const deskAuto = await api("/api/desktop/autostart").catch(() => ({supported: false, enabled: false}));
+        const perfInfo = S.perfInfo = await api("/api/perf").catch(() => null);
+        const curProf = perfInfo?.profile || S.perf?.profile || "balanced";
+        const hwLabel = perfInfo?.hw_encoder ? ({h264_qsv: "Intel QuickSync (GPU)", h264_nvenc: "NVIDIA NVENC (GPU)", h264_amf: "AMD AMF (GPU)", h264_mf: "Windows Media Foundation (HW)", libx264: "CPU (libx264)"}[perfInfo.hw_encoder] || perfInfo.hw_encoder) : "";
+        const perfSec = perfInfo ? `<section class="set-sec"><h2>Desempenho &amp; Economia de Recursos</h2><p class="help">Escolha quanto de CPU, memória e animação o ViceCut pode usar neste computador. As otimizações de memória (ONNX, túnel sob demanda e zero re-encode duplicado) ficam sempre ativas.</p>
+          <div class="seg" role="group" aria-label="Perfil de desempenho" style="margin-bottom:10px">
+            ${(perfInfo.options || []).map(o => `<button type="button" data-act="setperf" data-p="${esc(o.id)}" aria-pressed="${curProf === o.id}" ${perfInfo.env_locked ? "disabled" : ""}>${esc(o.name)}<small>${esc(o.id === "eco" ? "1 render · fundo estático" : o.id === "max" ? "Paralelismo máximo" : "2 renders · recomendado")}</small></button>`).join("")}
+          </div>
+          <p class="sub" style="margin:0">${esc((perfInfo.options || []).find(o => o.id === curProf)?.summary || "")}${hwLabel ? ` · Encoder de vídeo: <b>${esc(hwLabel)}</b>` : ""}${perfInfo.env_locked ? " · Travado por PEAKCUT_PERF_PROFILE no .env." : ""}</p>
+          <div id="perfmon" class="mon-wrap"><div class="set-load">Carregando telemetria em tempo real…</div></div></section>` : "";
         const usedPct = s.total_gb ? Math.min(100, Math.max(1, 100 * (s.total_gb - s.free_gb) / s.total_gb)) : 0;
-        localSec = `<section class="set-sec"><h2>Aplicativo Desktop &amp; Setup Inicial</h2><p class="help">Configure a inicialização automática com o Windows, reabra o passo a passo guiado para chaves de API ou copie um relatório seguro de diagnóstico.</p>
+        localSec = perfSec + `<section class="set-sec"><h2>Aplicativo Desktop &amp; Setup Inicial</h2><p class="help">Configure a inicialização automática com o Windows, reabra o passo a passo guiado para chaves de API ou copie um relatório seguro de diagnóstico.</p>
           ${deskAuto.supported ? `<label class="sw" style="margin-bottom:14px"><input type="checkbox" data-act="deskautostart" ${deskAuto.enabled ? "checked" : ""}><span>Iniciar o ViceCut automaticamente junto com o Windows<small>${deskAuto.enabled ? "Ativo: o servidor inicia na bandeja do sistema ao ligar o PC." : "Desativado: você abre o ViceCut manualmente quando quiser."}</small></span></label>` : ""}
           <div class="row"><button class="btn primary" type="button" data-act="opensetup">${ic("bolt")}Abrir Assistente de Setup</button>
           <button class="btn" type="button" data-act="deskdiag">${ic("copy")}Copiar relatório de diagnóstico</button></div></section>
@@ -4308,6 +4644,7 @@ async function drawSettings() {
           </div></section>`;
       body.innerHTML = localSec + gdSec;
       drawDriveIndicator();
+      if (admin && $("#perfmon")) loadPerfMonitor();
     }
     if (tab === "apps") {
       const conn = S.accounts || [];
@@ -4465,9 +4802,25 @@ function render() {
 }
 async function tick() {
   try {
-    const got = await api("/api/sync?v=" + encodeURIComponent(S.syncV || ""));
-    const fresh = !!got.jobs, stale = Date.now() - (S.ovAt || 0) > 15000;
+    let qs = "?v=" + encodeURIComponent(S.syncV || "") + "&delta=1";
+    if (S.syncVers && S.jobs?.length) {
+      const sv = S.syncVers;
+      qs += `&jv=${sv.jobs}&lv=${sv.live}&cv=${sv.creators}&pv=${sv.posts}&sv=${sv.settings}&pfv=${sv.perf}`;
+    }
+    const got = await api("/api/sync" + qs);
+    const stale = Date.now() - (S.ovAt || 0) > 15000;
     S.syncV = got.v;
+    if (got.versions) S.syncVers = got.versions;
+    if (got.delta && got.live_updates) {
+      let touched = false;
+      for (const j of S.jobs || []) {
+        const up = got.live_updates[j.id];
+        if (up) { j.duration = up.duration; j.live = up.live; touched = true; }
+      }
+      if (touched) drawStream();
+      return;
+    }
+    const fresh = !!got.jobs;
     if (!fresh) {
       if ((S.view === "overview" || PLAT_VIEWS.includes(S.view)) && stale) { S.overview = await api("/api/overview"); S.ovAt = Date.now(); render(); }
       return;
@@ -4476,6 +4829,11 @@ async function tick() {
     // a server from before multi-channel support sends only `channel`: show it as that platform's channel
     creators.forEach(c => { if (!c.channels) { const u = c.channel || "", k = /youtu/i.test(u) ? "youtube" : /twitch/i.test(u) ? "twitch" : /kick/i.test(u) ? "kick" : ""; c.channels = k ? {[k]: u} : {}; } });
     S.jobs = jobs; S.creators = creators; S.accounts = accounts;
+    if (got.perf) {
+      const prevAnim = S.perf?.webgl_animation;
+      S.perf = got.perf;
+      if (prevAnim && prevAnim !== got.perf.webgl_animation && S.view === "overview") mountHomeAscii(isLight());
+    }
     if (got.ai) S.status.ai = got.ai;
     if (got.gdrive) S.status.gdrive = got.gdrive;
     if (got.unread != null) S.status.unread = got.unread;
@@ -4818,6 +5176,64 @@ document.addEventListener("click", async e => {
       const old = b.innerHTML; b.disabled = true; b.innerHTML = `<i class="btn-spin"></i>Iniciando túnel…`;
       try { await send("/api/remote/tunnel", {}); toast("Túnel Cloudflare ativo!", "ok"); return openRemoteDlg("auto"); }
       finally { if (b.isConnected) { b.disabled = false; b.innerHTML = old; } }
+    }
+    if (a === "stoptunnel") {
+      const old = b.innerHTML; b.disabled = true; b.innerHTML = `<i class="btn-spin"></i>Desligando…`;
+      try { await send("/api/remote/tunnel/stop", {}); toast("Túnel desligado.", "ok"); return openRemoteDlg("auto"); }
+      finally { if (b.isConnected) { b.disabled = false; b.innerHTML = old; } }
+    }
+    if (a === "setperf") {
+      const p = d.p || "balanced";
+      const res = await send("/api/perf", {profile: p}, "PUT");
+      S.perf = {profile: res.profile, webgl_animation: res.effective?.webgl_animation || "static"};
+      S.perfInfo = res;
+      if (S.view === "overview") mountHomeAscii(isLight());
+      toast(`Perfil de desempenho: ${res.profile === "eco" ? "Eco" : res.profile === "max" ? "Máximo" : "Balanceado"}`, "ok");
+      if (S.view === "settings") drawSettings();
+      return;
+    }
+    if (a === "monperiod") {
+      MON.period = d.p || "1h";
+      if (MON.period === "custom") {
+        if (!MON.start) MON.start = new Date(Date.now() - 6 * 86400 * 1000).toISOString().slice(0, 10);
+        if (!MON.end) MON.end = new Date().toISOString().slice(0, 10);
+        drawPerfMonitor();
+        return loadPerfMonitor();
+      }
+      return loadPerfMonitor();
+    }
+    if (a === "monapply") {
+      const sInp = $("#mon_start"), eInp = $("#mon_end"), fxInp = $("#mon_fx");
+      if (sInp && sInp.value) MON.start = sInp.value;
+      if (eInp && eInp.value) MON.end = eInp.value;
+      if (fxInp) {
+        const v = parseFloat(fxInp.value);
+        if (Number.isFinite(v) && v >= 1 && v <= 20) MON.usdBrl = v;
+      }
+      return loadPerfMonitor();
+    }
+    if (a === "monlive") {
+      MON.live = !MON.live;
+      if (!MON.live) stopPerfMonitor();
+      drawPerfMonitor();
+      if (MON.live) loadPerfMonitor(true);
+      return;
+    }
+    if (a === "monexport") {
+      const fmt = d.fmt === "json" ? "json" : "csv";
+      const sInp = $("#mon_start"), eInp = $("#mon_end"), fxInp = $("#mon_fx");
+      if (sInp && sInp.value) MON.start = sInp.value;
+      if (eInp && eInp.value) MON.end = eInp.value;
+      if (fxInp) { const v = parseFloat(fxInp.value); if (Number.isFinite(v) && v >= 1 && v <= 20) MON.usdBrl = v; }
+      const url = "/api/metrics/export?" + _monQs({format: fmt});
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      toast(`Exportando telemetria (${fmt.toUpperCase()})…`, "ok");
+      return;
     }
     if (a === "morejobs") { S.jobsLimit = (S.jobsLimit || 16) + 16; return drawJobs(); }
     if (a === "covup") { const inp = $("#covfile"); inp.dataset.cid = d.cid || ""; inp.value = ""; return inp.click(); }

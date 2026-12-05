@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from . import admin as admins
 from . import account, load
 from . import (accounts, ai, alerts, assistant, auth, brain, config, covers, creators, ctx, db, desktop_ops, gdrive,
-               jobs, live, media, posting, profiles, remote, render, reports, safe, transcribe, usage, voice_gateway)
+               jobs, live, media, posting, profiles, remote, render, reports, safe, telemetry, transcribe, usage, voice_gateway)
 
 from . import tools as _tools  # noqa: E402
 
@@ -53,7 +53,8 @@ BOOT = f"{int(time.time()) % 100000:x}"     # part of every sync token, so pages
 @app.on_event("startup")
 async def _more_threads():
     import anyio.to_thread
-    anyio.to_thread.current_default_thread_limiter().total_tokens = int(config.env("PEAKCUT_REQUEST_THREADS", "64"))
+    default_threads = "64" if config.ACCOUNTS else "16"
+    anyio.to_thread.current_default_thread_limiter().total_tokens = int(config.env("PEAKCUT_REQUEST_THREADS", default_threads))
 
 
 @app.on_event("startup")
@@ -74,6 +75,7 @@ def _startup():
     live.start()
     posting.start()
     gdrive.start()
+    telemetry.start()
     from . import updates
     updates.start()                  # looks for a newer PeakCut every minute, in the background
 
@@ -221,7 +223,7 @@ class Compress:
     """gzip for text responses. Videos and images are already compressed and need byte ranges, so they pass through."""
     def __init__(self, app):
         from starlette.middleware.gzip import GZipMiddleware
-        self.plain, self.gzip = app, GZipMiddleware(app, minimum_size=800, compresslevel=6)
+        self.plain, self.gzip = app, GZipMiddleware(app, minimum_size=800, compresslevel=3)
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "") if scope["type"] == "http" else ""
@@ -675,17 +677,118 @@ def _sync_unchanged(v: str):
 
 
 @app.get("/api/sync")
-def sync(v: str = ""):
-    """What the page asks every couple of seconds. It sends the token it got last time; when nothing of this
-    user's has changed, the answer is just that token: no files read, nothing built."""
+def sync(v: str = "", delta: int = 0, jv: int = -1, lv: int = -1, cv: int = -1, pv: int = -1, sv: int = -1, pfv: int = -1):
+    """What the page asks every couple of seconds. Sends only changed live telemetry when delta=1 and section
+    versions are supplied; keeps the exact original payload shape when delta=0 for backward compatibility."""
+    from . import notices, perf
     token = _sync_token()
     if v == token:
         return _sync_unchanged(v) or {"v": token}
-    from . import notices
-    return {"v": token, "jobs": [jobs.public(j) for j in jobs.list_jobs()], "creators": _creator_rows(),
-            "accounts": accounts.list_accounts(),
-            "gdrive": gdrive.brief_status(),
-            "ai": usage.brief(), "unread": notices.unread()}
+    vers = ctx.versions()
+    has_sec = delta and jv >= 0 and lv >= 0 and cv >= 0 and pv >= 0 and sv >= 0 and pfv >= 0
+    if (
+        has_sec
+        and v.startswith(BOOT + ".")
+        and lv != vers["live"]
+        and jv == vers["jobs"]
+        and cv == vers["creators"]
+        and pv == vers["posts"]
+        and sv == vers["settings"]
+        and pfv == vers["perf"]
+    ):
+        live_updates = {
+            j["id"]: {"duration": j.get("duration"), "live": j.get("live")}
+            for j in jobs.list_jobs()
+            if j.get("status") == "live"
+        }
+        return {"v": token, "delta": True, "versions": vers, "live_updates": live_updates}
+    payload = {"v": token, "jobs": [jobs.public(j) for j in jobs.list_jobs()], "creators": _creator_rows(),
+               "accounts": accounts.list_accounts(),
+               "gdrive": gdrive.brief_status(),
+               "ai": usage.brief(), "unread": notices.unread()}
+    if delta:
+        eff_perf = perf.current()
+        payload["versions"] = vers
+        payload["perf"] = {"profile": eff_perf["profile"], "webgl_animation": eff_perf["webgl_animation"]}
+    return payload
+
+
+@app.get("/api/perf")
+def get_perf():
+    from . import perf
+    return perf.public(hw_encoder=render.hw_encoder())
+
+
+@app.put("/api/perf")
+def put_perf(request: Request, body: dict = Body(...)):
+    _admin(request)
+    from . import perf
+    try:
+        perf.save((body or {}).get("profile"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    transcribe.apply_profile()
+    jobs.apply_profile()
+    ctx.bump(section="perf")
+    return perf.public(hw_encoder=render.hw_encoder())
+
+
+@app.get("/api/metrics/live")
+def get_metrics_live(request: Request):
+    _admin(request)
+    return telemetry.live_snapshot()
+
+
+@app.get("/api/metrics/history")
+def get_metrics_history(
+    request: Request,
+    period: str = "1h",
+    start: str = "",
+    end: str = "",
+    usd_brl: float = 5.80,
+    max_points: int = 160,
+):
+    _admin(request)
+    try:
+        return telemetry.history(
+            period=period,
+            start_s=start or None,
+            end_s=end or None,
+            max_points=max_points,
+            usd_brl=usd_brl,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/metrics/export")
+def get_metrics_export(
+    request: Request,
+    format: str = "csv",
+    period: str = "24h",
+    start: str = "",
+    end: str = "",
+    usd_brl: float = 5.80,
+):
+    _admin(request)
+    try:
+        body, mime, fname = telemetry.export_data(
+            fmt=format,
+            period=period,
+            start_s=start or None,
+            end_s=end or None,
+            usd_brl=usd_brl,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return Response(
+        content=body,
+        media_type=mime,
+        headers={
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @app.get("/api/jobs")
@@ -1601,12 +1704,7 @@ def voice_create_session(request: Request):
     if not accounts.settings().get("voice_assistant_enabled", True):
         return {"enabled": False, "reason": "disabled_by_user"}
     _throttle("vsess:" + me_.id, 12, 300)
-    import httpx as _httpx
-    try:
-        r = _httpx.get(config.VOICE_URL + "/healthz", timeout=1.8)
-        if r.status_code != 200:
-            raise HTTPException(503, "Serviço de voz em tempo real indisponível.")
-    except _httpx.HTTPError:
+    if not voice_gateway.ensure_voice_service(timeout_sec=12.0):
         raise HTTPException(503, "Serviço de voz em tempo real offline. Usando modo fallback.")
     try:
         ip = request.client.host if request.client else ""
@@ -2269,9 +2367,16 @@ def remote_start_tunnel(request: Request):
     _admin(request)
     _throttle("tunnel:" + ctx.uid(), 10, 600)
     try:
-        remote.ensure_live_tunnel()
+        remote.acquire_tunnel("mobile")
     except RuntimeError as e:
         raise HTTPException(500, str(e))
+    return remote.info("auto")
+
+
+@app.post("/api/remote/tunnel/stop")
+def remote_stop_tunnel(request: Request):
+    _admin(request)
+    remote.release_tunnel("mobile")
     return remote.info("auto")
 
 

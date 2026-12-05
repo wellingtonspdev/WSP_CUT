@@ -21,7 +21,7 @@ import time
 
 import httpx
 
-from . import config
+from . import config, net
 
 # name -> (label shown on the pages, address, how it is spoken to, where to get a key, an example model id)
 PROVIDERS = {
@@ -45,10 +45,10 @@ OPENROUTER_FREE_HEAVY = (
     "openrouter/free",
 )
 OPENROUTER_FREE_FAST = (
-    "nvidia/nemotron-3.5-super-vl:free",
     "baidu/ernie-5.5-flash-preview:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter/free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
 )
 OPENROUTER_FREE_VOICE = (
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
@@ -203,7 +203,7 @@ def _order_for_purpose(provider_id: str, ms: list[str], purpose: str) -> list[st
         merged = list(dict.fromkeys([*OPENROUTER_FREE_VOICE, *ms]))
         rank = {m: i for i, m in enumerate(OPENROUTER_FREE_VOICE)}
         return sorted(merged, key=lambda m: (rank.get(m, 99), merged.index(m)))
-    pref = OPENROUTER_FREE_FAST if ("caption" in low or "series" in low) else OPENROUTER_FREE_HEAVY
+    pref = OPENROUTER_FREE_FAST if any(k in low for k in ("caption", "series", "report", "summary")) else OPENROUTER_FREE_HEAVY
     rank = {m: i for i, m in enumerate(pref)}
     return sorted(ms, key=lambda m: (rank.get(m, 99), ms.index(m)))
 
@@ -563,11 +563,11 @@ def list_models(provider_id=None, address=None, with_key=None) -> list:
         raise ValueError("Enter the service's address first.")
     how = PROVIDERS[p][2]
     if how == "gemini":
-        r = httpx.get(base, params={"pageSize": 200}, headers={"x-goog-api-key": k}, timeout=20)
+        r = net.get(base, params={"pageSize": 200}, headers={"x-goog-api-key": k}, timeout=20)
     elif how == "anthropic":
-        r = httpx.get(f"{base}/models", params={"limit": 200}, headers={"x-api-key": k, "anthropic-version": "2023-06-01"}, timeout=20)
+        r = net.get(f"{base}/models", params={"limit": 200}, headers={"x-api-key": k, "anthropic-version": "2023-06-01"}, timeout=20)
     else:
-        r = httpx.get(f"{base}/models", headers={"Authorization": f"Bearer {k}"} if k else {}, timeout=20)
+        r = net.get(f"{base}/models", headers={"Authorization": f"Bearer {k}"} if k else {}, timeout=20)
     if r.status_code != 200:
         bad = redact(r.text).replace(k or chr(0), "<key>")[:200]
         raise AIError(f"HTTP {r.status_code} {bad}", provider_id=p)
@@ -808,8 +808,8 @@ def _see_one(cfg: dict, model: str, prompt: str, b64: str, timeout: float | None
         body = {"contents": [{"role": "user", "parts": [
             {"text": prompt},
             {"inline_data": {"mimeType": "image/jpeg", "data": b64}}]}]}
-        r = httpx.post(f"{addr}/{model}:generateContent", json=body,
-                       headers={"x-goog-api-key": k}, timeout=timeout or 120)
+        r = net.post(f"{addr}/{model}:generateContent", json=body,
+                     headers={"x-goog-api-key": k}, timeout=timeout or 120)
         if r.status_code != 200:
             _fail(r, model, pid)
         data = r.json()
@@ -827,8 +827,8 @@ def _see_one(cfg: dict, model: str, prompt: str, b64: str, timeout: float | None
         body = {"model": model, "max_tokens": 300, "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
             {"type": "text", "text": prompt}]}]}
-        r = httpx.post(f"{addr}/messages", json=body, timeout=timeout or 120,
-                       headers={"x-api-key": k, "anthropic-version": "2023-06-01"})
+        r = net.post(f"{addr}/messages", json=body, timeout=timeout or 120,
+                     headers={"x-api-key": k, "anthropic-version": "2023-06-01"})
         if r.status_code != 200:
             _fail(r, model, pid)
         data = r.json()
@@ -839,7 +839,7 @@ def _see_one(cfg: dict, model: str, prompt: str, b64: str, timeout: float | None
     body = {"model": model, "stream": False, "messages": [{"role": "user", "content": [
         {"type": "text", "text": prompt},
         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}]}
-    r = httpx.post(f"{addr}/chat/completions", json=body, headers=headers, timeout=timeout or 120)
+    r = net.post(f"{addr}/chat/completions", json=body, headers=headers, timeout=timeout or 120)
     if r.status_code != 200:
         _fail(r, model, pid)
     data = _openai_body(r, model=model, provider_id=pid)
@@ -893,7 +893,7 @@ def _gemini(model, prompt, schema, timeout=None, cfg=None):
     cfg = cfg or _cfg_for()
     body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json", "responseSchema": schema}}
-    r = httpx.post(f"{cfg['address']}/{model}:generateContent", json=body, headers={"x-goog-api-key": cfg["key"]}, timeout=timeout or 120)
+    r = net.post(f"{cfg['address']}/{model}:generateContent", json=body, headers={"x-goog-api-key": cfg["key"]}, timeout=timeout or 120)
     if r.status_code != 200:
         _fail(r, model, cfg["provider"])
     data = r.json()
@@ -975,17 +975,7 @@ def _from_events(text: str) -> dict:
 def _post_bounded(url: str, *, json_body: dict, headers: dict, timeout: float):
     """POST with a strict total wall-clock timeout so keep-alive heartbeats (e.g. OpenRouter free
     reasoning models) can never stall a request past `timeout` seconds."""
-    limit = max(2.0, float(timeout or 180))
-    deadline = time.monotonic() + limit
-    req_to = httpx.Timeout(connect=min(10.0, limit), read=min(15.0, limit), write=min(15.0, limit), pool=min(10.0, limit))
-    with httpx.stream("POST", url, json=json_body, headers=headers, timeout=req_to) as r:
-        chunks = []
-        for chunk in r.iter_bytes():
-            chunks.append(chunk)
-            if time.monotonic() > deadline:
-                raise httpx.ReadTimeout(f"Wall-clock timeout ({limit:.1f}s) exceeded")
-        raw = b"".join(chunks)
-        return httpx.Response(status_code=r.status_code, headers=r.headers, content=raw)
+    return net.post_bounded(url, json_body=json_body, headers=headers, timeout=timeout)
 
 
 def _openai(model, prompt, schema, timeout=None, cfg=None):
@@ -1009,8 +999,8 @@ def _openai(model, prompt, schema, timeout=None, cfg=None):
 def _anthropic(model, prompt, schema, timeout=None, cfg=None):
     cfg = cfg or _cfg_for()
     body = {"model": model, "max_tokens": 8192, "messages": [{"role": "user", "content": _wrapped(prompt, schema)}]}
-    r = httpx.post(f"{cfg['address']}/messages", json=body, timeout=timeout or 180,
-                   headers={"x-api-key": cfg["key"], "anthropic-version": "2023-06-01"})
+    r = net.post(f"{cfg['address']}/messages", json=body, timeout=timeout or 180,
+                 headers={"x-api-key": cfg["key"], "anthropic-version": "2023-06-01"})
     if r.status_code != 200:
         _fail(r, model, cfg["provider"])
     data = r.json()

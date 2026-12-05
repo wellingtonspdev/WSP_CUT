@@ -215,7 +215,7 @@ def _ai_executive_summary(report: dict) -> dict | None:
         f"Dados JSON:\n{json.dumps(compact, ensure_ascii=False)}"
     )
     try:
-        out, model_used, _tok = brain.ask_ai(prompt, _AI_SUMMARY_SCHEMA, purpose="Daily report: executive summary", timeout=18.0)
+        out, model_used, _tok = brain.ask_ai(prompt, _AI_SUMMARY_SCHEMA, purpose="Daily report: executive summary", timeout=45.0)
         if isinstance(out, dict):
             bullets = [str(x).strip()[:220] for x in (out.get("bullets") or []) if str(x).strip()][:4]
             headline = str(out.get("headline") or "").strip()[:120]

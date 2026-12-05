@@ -104,6 +104,26 @@ with ctx.as_user("u_local"):
     check("hybrid AI executive summary saved with source='ai' and closed=True",
           rep_ai["executive"]["source"] == "ai" and rep_ai["closed"] is True and len(rep_ai["executive"]["bullets"]) == 3, True)
 
+    # 2b. net.post_bounded must strip Content-Encoding after iter_bytes() so gzip responses never double-decompress
+    import httpx
+    from studio import ai as _ai, net as _net
+
+    class _FakeStreamResp:
+        status_code = 200
+        headers = httpx.Headers({"content-type": "application/json", "content-encoding": "gzip", "content-length": "999"})
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def iter_bytes(self):
+            yield b'{"choices":[{"message":{"content":"{\\"headline\\":\\"OK\\",\\"bullets\\":[\\"A\\"]}"}}]}'
+
+    with mock.patch.object(httpx, "stream", return_value=_FakeStreamResp()):
+        resp_gz = _net.post_bounded("https://example.invalid/v1/chat/completions", json_body={}, headers={}, timeout=10.0)
+    check("net.post_bounded strips Content-Encoding so r.json() parses cleanly",
+          resp_gz.status_code == 200 and "content-encoding" not in resp_gz.headers and "choices" in resp_gz.json(), True)
+    rep_targets = _ai.targets("Daily report: executive summary")
+    check("ai.targets routes report purpose to fast OpenRouter models before 550b reasoning",
+          not rep_targets or rep_targets[0][1] != "nvidia/nemotron-3-ultra-550b-a55b:free", True)
+
     # 3. HTTP endpoints via TestClient
     tc = TestClient(server.app, base_url="http://127.0.0.1:8765")
     hdr = {"Origin": "http://127.0.0.1:8765", "Host": "127.0.0.1:8765"}

@@ -9,18 +9,26 @@ import sqlalchemy as sa
 from . import config
 
 _SQLITE = config.DATABASE_URL.startswith("sqlite")
-engine = sa.create_engine(config.DATABASE_URL, pool_pre_ping=not _SQLITE, future=True, pool_size=20, max_overflow=40,
-                          **({"connect_args": {"timeout": 30}} if _SQLITE else {}))
+engine = sa.create_engine(
+    config.DATABASE_URL,
+    pool_pre_ping=not _SQLITE,
+    future=True,
+    pool_size=4 if _SQLITE else 20,
+    max_overflow=4 if _SQLITE else 40,
+    **({"connect_args": {"timeout": 30}} if _SQLITE else {}),
+)
 
 if _SQLITE:
     @sa.event.listens_for(engine, "connect")
     def _fast_sqlite(conn, _record):
         # WAL: people reading are never held up by someone writing. NORMAL: safe against crashes of the app,
-        # without waiting for the disk on every single write.
+        # without waiting for the disk on every single write. cache_size caps per-connection page cache (~8 MB).
         cur = conn.cursor()
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA synchronous=NORMAL")
         cur.execute("PRAGMA busy_timeout=30000")
+        cur.execute("PRAGMA cache_size=-8000")
+        cur.execute("PRAGMA temp_store=MEMORY")
         cur.close()
 meta = sa.MetaData()
 
@@ -109,6 +117,28 @@ admin_log = sa.Table(                                                         # 
     sa.Column("action", sa.String(30), nullable=False),                       # disable | enable | delete | role:admin | role:user
     sa.Column("target_id", sa.String(40)),
     sa.Column("detail", sa.String(300), nullable=False, server_default=""),
+)
+
+sys_metrics = sa.Table(                                                       # 1-minute machine & process telemetry samples
+    "sys_metrics", meta,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("t", sa.Float, nullable=False, index=True),
+    sa.Column("cpu_pct", sa.Float, nullable=False, server_default="0"),
+    sa.Column("proc_cpu_pct", sa.Float, nullable=False, server_default="0"),
+    sa.Column("ram_used_gb", sa.Float, nullable=False, server_default="0"),
+    sa.Column("ram_total_gb", sa.Float, nullable=False, server_default="0"),
+    sa.Column("ram_pct", sa.Float, nullable=False, server_default="0"),
+    sa.Column("proc_ram_mb", sa.Float, nullable=False, server_default="0"),
+    sa.Column("gpu_pct", sa.Float, nullable=False, server_default="-1"),
+    sa.Column("gpu_enc_pct", sa.Float, nullable=False, server_default="-1"),
+    sa.Column("gpu_mem_mb", sa.Float, nullable=False, server_default="0"),
+    sa.Column("gpu_mem_total_mb", sa.Float, nullable=False, server_default="0"),
+    sa.Column("gpu_temp_c", sa.Float, nullable=False, server_default="0"),
+    sa.Column("disk_used_gb", sa.Float, nullable=False, server_default="0"),
+    sa.Column("disk_total_gb", sa.Float, nullable=False, server_default="0"),
+    sa.Column("active_jobs", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("active_lives", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("profile", sa.String(16), nullable=False, server_default="balanced"),
 )
 
 voice_audit = sa.Table(                                                       # sanitized audit trail of voice assistant operations (no raw audio or secrets)
