@@ -94,6 +94,36 @@ with ctx.as_user(u.id):
     p1_yt["status"] = "posted"
     check("part 2 unblocks once part 1 is posted", not posting._series_blocked(p2_yt))
 
+    # Two DIFFERENT jobs both using series_id="clip001" MUST NEVER block each other
+    job_other = jobs.create({"type": "live", "url": c["channel"], "name": "Other live"}, {}, enqueue=False, creator=c["id"], kind="live")
+    other_p1 = {"id": "clip002", "clip_kind": "series", "series_id": "clip001", "part_index": 1, "start": 0, "end": 75,
+                "score": 85, "title": "Other (Parte 1/2)", "hook": "PARTE 1", "status": "done"}
+    job_other["clips"].append(other_p1)
+    posting.enqueue_series(job_other, [other_p1], ["yt_1"])
+    check("different job sharing series_id='clip001' does NOT block job1 part 2",
+          not posting._series_blocked(p2_yt))
+
+    # Series inversion self-healing: Part 2 pushed 30 days ahead while Part 3 is due now
+    import time as _t
+    now_s = _t.time()
+    inv_p2 = {"id": "inv_p2", "user": u.id, "job": job_other["id"], "clip": "inv2", "creator": c["id"],
+              "account": "yt_1", "account_name": "YT Main", "platform": "youtube", "status": "scheduled",
+              "series_id": "ser_inv", "part_index": 2, "due_at": now_s + 30 * 86400, "created": now_s, "title": "Inv (Parte 2/3)"}
+    inv_p3 = {"id": "inv_p3", "user": u.id, "job": job_other["id"], "clip": "inv3", "creator": c["id"],
+              "account": "yt_1", "account_name": "YT Main", "platform": "youtube", "status": "scheduled",
+              "series_id": "ser_inv", "part_index": 3, "due_at": now_s - 60, "created": now_s, "title": "Inv (Parte 3/3)"}
+    posting._posts.extend([inv_p2, inv_p3])
+    healed = posting._heal_series_inversion(inv_p3, now_s)
+    check("_heal_series_inversion pulls future Part 2 back to now when Part 3 is due",
+          healed and inv_p2["due_at"] <= now_s, str((healed, inv_p2["due_at"] - now_s)))
+    # Clean synthetic posts before rebalance check
+    posting._posts[:] = [x for x in posting._posts if x["id"] not in ("inv_p2", "inv_p3") and x["job"] != job_other["id"]]
+
+    # _next_unblock_time respects gap without pushing to end of backlog
+    u_t = posting._next_unblock_time(now_s, now_s - 600, 70, True, False, False, False, False, False, True, "instagram")
+    check("_next_unblock_time waits remaining gap (~60m), not months",
+          3500 <= (u_t - now_s) <= 3700, str(u_t - now_s))
+
     # Interleaving + long-video priority via rebalance_account
     c2 = creators.create({"name": "Streamer2", "channel": "https://www.twitch.tv/s2", "autopost": True, "accounts": ["yt_1"], "daily_cap": 30})
     job2 = jobs.create({"type": "live", "url": c2["channel"], "name": "S2 live"}, {}, enqueue=False, creator=c2["id"], kind="live")

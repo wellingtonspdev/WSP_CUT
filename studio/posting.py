@@ -266,17 +266,22 @@ _PART_TITLE_RE = re.compile(r"\(\s*Part(?:e)?\s*(\d+)\s*/\s*(\d+)\s*\)", re.I)
 
 
 def _infer_series_key(p: dict) -> tuple[str | None, int]:
-    """Return (series_group_key, part_index) from explicit metadata or fallback '(Parte X/Y)' title parsing."""
+    """Return (series_group_key, part_index) scoped to the job so two different videos sharing
+    a generic series_id like 'clip001' never collide or block each other."""
     sid = p.get("series_id")
     idx = int(p.get("part_index") or 0)
+    job = str(p.get("job") or "").strip()
     if sid:
-        return str(sid), idx or 1
+        s = str(sid).strip()
+        if job and job not in s:
+            s = f"{job}:{s}"
+        return s, idx or 1
     title = str(p.get("title") or "")
     m = _PART_TITLE_RE.search(title)
     if m:
         part_num = int(m.group(1))
         base = re.sub(r"\s+", " ", _PART_TITLE_RE.sub("", title)).strip().lower()
-        return f"title:{p.get('job') or ''}:{base}", part_num
+        return f"title:{job}:{base}", part_num
     return None, 0
 
 
@@ -1422,7 +1427,7 @@ def _post(p):
 
 def _series_blocked(p) -> bool:
     """True if an earlier part in the same series for the same account hasn't been posted yet,
-    or if this clip is still rendering."""
+    or if this clip is still rendering. Permanently failed earlier parts do not deadlock the channel."""
     with ctx.as_user(p["user"]):
         job = jobs.get(p["job"])
         clip = next((c for c in job["clips"] if c["id"] == p["clip"]), None) if job else None
@@ -1436,21 +1441,74 @@ def _series_blocked(p) -> bool:
             if other.get("user") != p.get("user") or other.get("account") != p.get("account"):
                 continue
             o_sid, o_idx = _infer_series_key(other)
-            if o_sid == sid and 0 < o_idx < idx and other.get("status") in ("scheduled", "posting", "failed"):
+            if o_sid == sid and 0 < o_idx < idx and other.get("status") in ("scheduled", "posting"):
                 return True
     return False
+
+
+def _heal_series_inversion(p: dict, now_t: float) -> bool:
+    """If a due part (e.g. Parte 3) is blocked only because an earlier part (e.g. Parte 2) was
+    pushed into the future, pull the earliest pending part back to `now_t` so the series fires
+    in chronological order instead of deadlocking until months later."""
+    sid, idx = _infer_series_key(p)
+    if not sid or not idx or idx <= 1:
+        return False
+    healed = False
+    with _lock:
+        earlier = []
+        for other in _posts:
+            if other.get("user") != p.get("user") or other.get("account") != p.get("account"):
+                continue
+            if other.get("status") != "scheduled":
+                continue
+            o_sid, o_idx = _infer_series_key(other)
+            if o_sid == sid and 0 < o_idx < idx:
+                earlier.append((o_idx, other))
+        earlier.sort(key=lambda x: x[0])
+        if earlier:
+            first = earlier[0][1]
+            if (first.get("due_at") or 0) > now_t + 60:
+                first["due_at"] = min(float(p.get("due_at") or now_t), now_t)
+                healed = True
+        if healed:
+            _save()
+    return healed
+
+
+def _next_unblock_time(now_t: float, last_t: float, min_safe_gap: int,
+                       hit_gap: bool, hit_period: bool, hit_long_cap: bool,
+                       hit_day_cap: bool, hit_long_win: bool, hit_short_win: bool,
+                       is_short: bool, plat_k: str) -> float:
+    """Earliest moment the active pacing constraint clears — never pushes a due post to the end
+    of a multi-month backlog."""
+    t = now_t + 60.0
+    if hit_gap and last_t:
+        t = max(t, last_t + min_safe_gap * 60.0)
+    if hit_period:
+        t = max(t, _period_info(now_t)[1])
+    if hit_long_win:
+        t = max(t, _snap_long_window(now_t))
+    if hit_short_win:
+        t = max(t, _snap_yt_short_window(now_t))
+    if hit_day_cap or hit_long_cap:
+        lt = time.localtime(now_t + 86400)
+        h, m = (12, 15) if (not is_short and plat_k == "youtube") else (8, 30)
+        t = max(t, time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, h, m, 0, 0, 0, -1)))
+    return t
 
 
 def _run():
     while True:
         time.sleep(15)
+        now_loop = time.time()
         due = sorted(
-            (p for p in list(_posts) if p["status"] == "scheduled" and p["due_at"] <= time.time() and p.get("user")),
+            (p for p in list(_posts) if p["status"] == "scheduled" and p["due_at"] <= now_loop and p.get("user")),
             key=lambda p: (p.get("priority", 3), p.get("due_at", 0), p.get("created", 0)),
         )
         for p in due:
             try:
                 if _series_blocked(p):
+                    _heal_series_inversion(p, time.time())
                     continue
                 with ctx.as_user(p["user"]):
                     st = accounts.settings()
@@ -1490,17 +1548,15 @@ def _run():
                         hit_long_win = bool(not is_boosted and not is_short and plat_k == "youtube" and _snap_long_window(now_t) > now_t)
                         hit_short_win = bool(not is_boosted and is_short and plat_k == "youtube" and _qcfg().get("yt_prime_windows") and _snap_yt_short_window(now_t) > now_t)
                         if hit_gap or hit_period or hit_long_cap or hit_day_cap or hit_long_win or hit_short_win:
-                            if is_boosted:
-                                with _lock:
-                                    if p["status"] == "scheduled":
-                                        p["due_at"] = max(now_t + 60, last_t + min_safe_gap * 60)
-                                        _save()
-                            else:
-                                nxt = _next_slot(p["account"], eff_gap, eff_cap, plat_k, is_short=is_short)
-                                with _lock:
-                                    if p["status"] == "scheduled":
-                                        p["due_at"] = max(now_t + 60, nxt)
-                                        _save()
+                            nxt = _next_unblock_time(
+                                now_t, last_t, min_safe_gap,
+                                hit_gap, hit_period, hit_long_cap, hit_day_cap, hit_long_win, hit_short_win,
+                                is_short, plat_k,
+                            )
+                            with _lock:
+                                if p["status"] == "scheduled":
+                                    p["due_at"] = max(now_t + 60, nxt)
+                                    _save()
                             continue
                     with _lock:
                         if p["status"] != "scheduled":
