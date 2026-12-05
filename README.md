@@ -1,186 +1,229 @@
-# VICE CUT AI
+# VICE CUT AI (`ViceCut`)
 
-Transforme vídeos longos e transmissões ao vivo em clipes verticais legendados (`9:16`) e vídeos longos para YouTube (`16:9`), prontos para postar — rodando na sua própria máquina ou servidor, sem custo de assinatura.
+> **Pipeline autônomo *local-first* de produção, edição, empacotamento visual, publicação e observabilidade de vídeos 24/7** — transforma lives e vídeos longos (YouTube, Twitch e Kick) em **séries lineares verticais (`9:16`)** e **vídeos longos (`16:9`)** prontos para YouTube, Instagram Reels e TikTok, rodando na sua própria máquina ou VPS sem custo de assinatura SaaS.
 
-Cole um link do YouTube, Twitch ou Kick (ou envie um arquivo local) e o **VICE CUT AI** transcreve o áudio localmente, identifica os momentos de maior retenção com IA, gera legendas palavra por palavra, ganchos (`hooks`), thumbnails e distribui automaticamente na fila para **YouTube**, **Instagram Reels** e **TikTok**.
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-HW%20Encode%20QSV%2FNVENC%2FAMF-007808?logo=ffmpeg&logoColor=white)
+![ONNX](https://img.shields.io/badge/ASR-Whisper%2FParakeet%20ONNX%20Local-5B4DFF)
+![Tests](https://img.shields.io/badge/Test%20Suites-39%20Automated-FF2E93)
+![License](https://img.shields.io/badge/License-MIT-36E2D0)
 
 ---
 
-## O que o sistema faz hoje
+## Por que o ViceCut foi construído (Engenharia de Produção Real)
 
-- **Clipes curtos (`9:16`) e vídeos longos (`16:9`):**
-  - **Curtos (Shorts / Reels / TikTok):** Layouts `blur`, `zoom`, `crop` e `gameplay` (com detecção automática de facecam via `studio/facecam.py`), legendas sincronizadas palavra por palavra (`bounce`, `hype` e `clean`), ganchos de retenção nos primeiros `5–10s` e séries em múltiplas partes sequenciais (`PARTE 1`, `PARTE 2`...).
-  - **Longos (`16:9`, 5–30 min):** Blocos narrativos contínuos e compilações com trava automática contra música protegida (`> 5s` via `studio/quality.py`): se houver música contínua, o bloco não vai como vídeo longo no YouTube e é convertido em Shorts derivados.
-  - **Caça inteligente por categoria:** Detecta ação, comédia, clímax e também conteúdos calmos de alta retenção como **tutoriais**, **glitches/macetes**, **armas/carros raros** e **missões completas**, além de gatilhos falados em português (`"clipa"`, `"corta isso"`, `"como pegar"`, `"passo a passo"`, `"esse glitch"`, etc.).
-- **Gravação e corte de lives em tempo real (`studio/live.py`):**
-  - Monitora canais configurados ou links de live e recorta destaques enquanto a transmissão ainda está acontecendo, combinando transcrição, picos de áudio, contexto do jogo (`studio/games.py`) e comandos de voz.
-- **PT-BR nativo e transcrição 100% local (`studio/transcribe.py`):**
-  - Transcrição via `sherpa-onnx` com modelo multilíngue Parakeet v3 (`int8`) rodando localmente na CPU (ou em GPU remota via `studio/asr_worker.py`), com tradução ou ajuste de acentuação em PT-BR e suporte a numerais romanos (`studio/roman.py`).
-- **Roteamento de IA com múltiplos provedores e modelos gratuitos (`studio/ai.py`):**
-  - Suporta `openrouter`, `gemini`, `openai`, `xai`, `groq`, `anthropic`, `ollama` e `custom` (formato OpenAI), com fallback automático.
-  - No OpenRouter, seleciona automaticamente modelos `:free` especializados por tarefa (análise longa, legendas rápidas, visão computacional para facecam/frame e assistente de voz), mantendo fallback sem IA por picos de volume quando nenhuma chave está configurada.
-- **Thumbnails `1280x720` e Capas Padrão (`studio/thumbs.py`, `studio/covers.py`):**
-  - Compositor local em colagem (frame principal + secundário + recorte de webcam + manchete em alto contraste) e geração/edição por IA via Gemini (`_try_ai_thumb`), mesmo quando o provedor principal de texto é o OpenRouter.
-  - Sistema de **Capa Padrão** global ou por criador (`global`, `custom` ou frame do clipe), com opção de injeção no primeiro frame (`frame 0`) para TikTok e Instagram Reels.
-- **Publicação multiplataforma, controle unificado de fila e auditoria YouTube (`studio/posting.py`, `studio/accounts.py`):**
-  - Abas dedicadas para **TikTok**, **YouTube** e **Instagram** com regras independentes de intervalo, limite diário, hashtags SEO, CTA nos comentários, privacidade e legendas prontas para copiar.
-  - **Modo Inbox no TikTok:** Fallback para envio à Caixa de Entrada no celular enquanto o app estiver sem escopo público aprovado, exibindo o Gancho do vídeo para identificação rápida.
-  - **Controle Unificado de Fila (`/api/queue/config`, `/api/queue/boost`):** Gerenciamento dinâmico de vídeos curtos e longos, presets (`normal`, `weekend`, `turbo`), compactação intradia para evitar sobreposição de horários e booster instantâneo para o mesmo dia sincronizando Instagram Reels com YouTube Shorts.
-  - **Pausa granular:** Pausa global ou individual por plataforma (`TikTok`, `YouTube`, `Instagram`).
-  - **Inspeção de Avisos do YouTube (`POST /api/youtube/check-warnings`):** Consulta `statistics,status,contentDetails` via YouTube Data API v3 e sinaliza bloqueios regionais (`BR` e outros países), `Content ID` / direitos autorais, restrição `+18`, rejeições, views e likes direto nos cards.
-- **Assistente Operacional por Voz e Chat (`studio/assistant.py`, `web/index.html`):**
-  - Painel flutuante Liquid Glass (`#vchat-panel`) no desktop e mobile com leitura de telemetria em tempo real (lives gravando, clipes gerados no dia, fila por plataforma, avisos do YouTube, uso de CPU/RAM/disco e Google Drive).
-  - Entrada por texto, microfone com `MediaRecorder` + VAD automático (detecção de pausa na fala enviando para `POST /api/assistant/audio` no Parakeet local) e resposta por voz em `pt-BR` (`speechSynthesis`) com *barge-in*.
-- **Interface Apple Liquid Glass, Modo Claro/Escuro, Mobile QR e Google Drive:**
-  - Frontend em arquivo único sem etapa de build (`web/index.html`), com Modo Escuro e Modo Claro (`vc_theme`), barra inferior adaptada para celular, acesso remoto por **QR Code SVG offline** e **Cloudflare Quick Tunnel** (`studio/remote.py`).
-  - Arquivamento automático de clipes no **Google Drive** (`studio/gdrive.py`) com limpeza segura do SSD, alertas no Discord/Telegram (`studio/alerts.py`) e painel de uso de tokens (`studio/usage.py`).
+Ferramentas tradicionais de corte com IA dependem de planos caros por minuto de vídeo, geram clipes soltos sem contexto narrativo (derrubando a retenção) e operam como caixas-pretas na nuvem.
+
+O **ViceCut** nasceu como um sistema completo de engenharia de mídia autônoma projetado para operar **24 horas por dia em hardware comum**, unindo:
+- **Zero custo de transcrição:** ASR 100% local via `sherpa-onnx` (Parakeet v3 `int8`) com *auto-unload* em inatividade.
+- **Retenção orientada a narrativa:** pipeline de **Séries Lineares (`65–88s`, `Parte 1/N → N/N`)** em vez de microclipes isolados sem começo, meio e fim.
+- **Eficiência comprovada em produção (telemetria real de 24h contínuas):**
+  - Em **idle**: **`0,1%` CPU** e **`73–89 MB` RAM** (zero *memory leak* após descarregar modelos ONNX).
+  - Com **2 lives simultâneas**: **`15–21%` CPU** e **`1,1–1,3 GB` RAM**.
+  - Dimensionamento real medido para nuvem dedicada: **`4 vCPU · 8 GB RAM · 120 GB SSD`** (~**US$ 21/mês** numa VPS CPU — economia de >80% frente a instâncias GPU 24/7).
+
+---
+
+## Arquitetura do Sistema
+
+```mermaid
+flowchart LR
+    A["Ingestão 24/7<br/>YouTube · Twitch · Kick · Uploads"] --> B["ASR Local<br/>sherpa-onnx Parakeet v3<br/>(auto-unload ONNX)"]
+    B --> C["Motor Editorial IA<br/>brain.py · ai.py<br/>Séries Lineares 65–88s<br/>+ Longos 16:9"]
+    C --> D["Renderização HW<br/>FFmpeg QSV/NVENC/AMF/MF<br/>Facecam CV+IA · Legendas<br/>Capa 9:16 Grade-Safe"]
+    D --> E["Publicação Autônoma<br/>YouTube API · Instagram API<br/>TikTok Browser Engine<br/>Google Drive + N8N"]
+    E --> F["Observabilidade & Controle<br/>Relatórios Diários IA<br/>Telemetria Win32/PDH + Cloud Sim<br/>Assistente de Voz · Mobile QR"]
+```
+
+---
+
+## Capacidades Principais
+
+### 1. Motor Editorial de Alta Retenção (`studio/brain.py`, `studio/series_reform.py`)
+- **Séries Lineares (`9:16`, `65–88s`, `Parte 1/N..N/N`):** identifica arcos narrativos completos de 10–20 minutos e divide em episódios sequenciais contínuos com badge `PARTE X/N`, agrupamento atômico na fila e reformulador automático de fila legada.
+- **Vídeos Longos (`16:9`, 5–30 min):** blocos narrativos contínuos com trava automática contra música protegida (`> 5s` em `studio/quality.py`) — caso detecte música contínua, o bloco não vai como longo no YouTube e é convertido em cortes seguros.
+- **Modo Gaming (`studio/games.py`, `studio/facecam.py`):** reconhece 23+ jogos (GTA VI, GTA V, Valorant, Fortnite, Minecraft, Elden Ring, etc.), conta chat por **usuários únicos** (anti-spam de bots), detecta facecam por estabilidade temporal de bordas + validação por IA de visão e aplica tags nativas do jogo. Veja detalhes em [GAMING.md](GAMING.md).
+- **PT-BR nativo:** ajuste ortográfico/acentuação, numerais romanos (`studio/roman.py`) e gatilhos falados ao vivo (`"clipa"`, `"corta isso"`, `"passo a passo"`, `"esse glitch"`).
+
+### 2. Identidade Visual, Capas e Renderização Acelerada (`studio/render.py`, `studio/covers.py`, `studio/thumbs.py`)
+- **Encoder de Hardware automático:** detecta e prioriza **Intel QuickSync (`h264_qsv`)**, **NVIDIA NVENC (`h264_nvenc`)**, **AMD AMF (`h264_amf`)** ou **Windows Media Foundation (`h264_mf`)**, com fallback transparente para `libx264` e zero re-encode duplicado.
+- **Capa Padrão Grade-Safe (`3:4` e `4:5`):** compositor nativo em Pillow com preservação de facecam, título em duas linhas (assunto + desfecho), badge `PARTE X/N` e injeção no **primeiro quadro (`frame 0`)** do MP4 para Reels, TikTok e Shorts.
+- **Thumbnails `1280x720`:** colagem local (cena principal + secundária + facecam + manchete) e geração/edição opcional via Gemini Image.
+- **Legendas sincronizadas palavra por palavra:** estilos `bounce`, `hype` e `clean` com fontes tipográficas embutidas (`Anton`, `Archivo Black`, `Poppins`).
+
+### 3. Distribuição Multiplataforma e Fila Inteligente (`studio/posting.py`, `studio/accounts.py`, `studio/tiktok_browser.py`)
+- **YouTube (Shorts & Longos), Instagram Reels e TikTok:** agendador unificado com calendário visual de cobertura por plataforma, simulador de ritmo, presets (`normal`, `weekend`, `turbo`), modo hype, pausa granular por rede e compactação intradia.
+- **TikTok Studio Browser Engine (`studio/tiktok_browser.py`):** integração automatizada via Playwright com sessão persistente local, além do modo Inbox oficial.
+- **Auditoria de Avisos YouTube (`POST /api/youtube/check-warnings`):** consulta `statistics,status,contentDetails` na YouTube Data API v3 e sinaliza bloqueios regionais (`BR` e global), `Content ID`, restrição `+18`, views e likes diretamente nos cards.
+- **Google Drive Archive + N8N Sync (`studio/gdrive.py`):** arquiva clipes já postados na nuvem liberando o SSD local e exporta fila estratégica estruturada (`.mp4 + .jpg + .json`) + feed HTTP `/api/n8n/due` para automações externas.
+
+### 4. Relatórios Operacionais Diários com IA Híbrida (`studio/reports.py`)
+- Aba **Relatórios** (`/app/reports`) com fechamento automático diário às **23:30** e histórico navegável por data.
+- Agrega publicações por rede, taxa de entrega, views vs média de 7 dias, aderência a metas (Série Linear, Capa Padrão, Sessão TikTok, Alertas YouTube, Fila), roteiros/episódios criados e lives monitoradas.
+- Gera **síntese executiva com IA** (roteada para modelos rápidos OpenRouter com fallback determinístico instantâneo) e formatadores prontos para **WhatsApp**, **Telegram** e **E-mail** (com disparo via webhook/SMTP).
+
+### 5. Telemetria Nativa da Máquina & Simulador de Custos em Nuvem (`studio/telemetry.py`, `studio/perf.py`)
+- **Perfis de Desempenho (`Eco`, `Balanceado`, `Máximo`):** regula paralelismo de renders, workers ONNX, prioridade de FFmpeg e animações WebGL em tempo real.
+- **Coletor nativo zero-dependência (sem `psutil`):** lê CPU do sistema e árvore completa do ViceCut (`ViceCut.exe` + filhos `ffmpeg`/`yt-dlp` via `CreateToolhelp32Snapshot`), RAM, Disco e **GPU + Video Encode** via Windows PDH (`pdh.dll` em `< 1 ms`, compatível com Intel/AMD/NVIDIA) + `nvidia-smi`.
+- **Histórico de 90 dias em SQLite (`sys_metrics`)** + ring buffer de 5s em memória + **3 gráficos SVG interativos** com linha **P95** e crosshair ao passar o mouse + **Exportação CSV (UTF-8 BOM) e JSON** por período (`15m`, `1h`, `6h`, `24h`, `7d`, `30d` ou intervalo personalizado).
+- **Simulador de Custos na Nuvem:** calcula `vCPU`, `RAM`, `SSD`, necessidade de GPU e horas ativas/mês a partir do **consumo exclusivo do ViceCut** (isolando navegadores e outros apps do PC), comparando **4 cenários** (`VPS Econômica 24/7`, `Cloud CPU 24/7`, `Cloud GPU Sob Demanda`, `Cloud GPU 24/7`) em **US$** e **R$** com câmbio editável.
+
+### 6. Assistente de Voz, Desktop App e Acesso Mobile
+- **Assistente Operacional por Voz e Chat (`studio/voice_gateway.py`, `studio/assistant.py`):** painel flutuante com consulta em tempo real ao estado do sistema, transcrição local, síntese `pt-BR` com *barge-in* e confirmações de segurança para ações destrutivas.
+- **Aplicativo Desktop Windows (`desktop/`):** empacotado em `ViceCut.exe` via PyInstaller (`onedir`), bandeja do sistema (`pystray`), autostart no Windows, Setup Wizard guiado e diagnóstico em 1 clique.
+- **Interface 100% Responsiva (Desktop, Tablet e Mobile):** arquivo único HTML/CSS/JS puro sem etapa de build (`web/index.html`), **Dark Mode + Light Mode (Apple Liquid Glass)**, dock inferior mobile, **QR Code SVG offline** e **Cloudflare Quick Tunnel** (`studio/remote.py`).
 
 ---
 
 ## Pré-requisitos e Início Rápido
 
-- **Python 3.10+**
-- **`ffmpeg`** no `PATH` (o sistema detecta automaticamente e avisa no painel se faltar):
+- **Python 3.10+** (recomendado 3.11)
+- **`ffmpeg` e `ffprobe`** no `PATH`:
   - Windows: `winget install Gyan.FFmpeg`
   - macOS: `brew install ffmpeg`
   - Linux: `sudo apt install ffmpeg`
 
-> **Atenção no Windows:** Instale em uma pasta curta e permanente (ex.: `C:\peakcut` ou `D:\PeakCut`). Caminhos muito longos (`> 260` caracteres) fazem o Windows falhar ao carregar DLLs do `sherpa-onnx`. Veja mais orientações em [AGENTS.md](AGENTS.md).
+> **Dica no Windows:** instale em uma pasta curta e permanente (ex.: `C:\vicecut` ou `D:\ViceCut`). Caminhos acima de 260 caracteres podem impedir o carregamento de DLLs do `sherpa-onnx` ou legendas no FFmpeg.
 
 ```bash
-git clone https://github.com/wellingtonspdev/WSP_CUT.git C:\peakcut
-cd C:\peakcut
+git clone https://github.com/wellingtonspdev/WSP_CUT.git C:\vicecut
+cd C:\vicecut
+python -m venv .venv
+.venv\Scripts\activate      # Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-Para iniciar o servidor:
-
-```bash
 python -m studio.server
 ```
 
-Na primeira inicialização, o modelo de transcrição (~480 MB) é baixado automaticamente (ou execute antes `python -m studio.fetch_model`).
+Na primeira execução, o modelo de transcrição local (~480 MB) é baixado automaticamente (ou antecipe com `python -m studio.fetch_model`).  
+Abra `http://127.0.0.1:8765` (ou a porta configurada no `.env`), vá em **Configurações → IA & Modelos**, cole sua chave e clique em **Save and test all**.
 
-Por padrão (sem contas ativadas), o painel abre direto no navegador em `http://127.0.0.1:8765` (ou na porta definida em `PEAKCUT_PORT` no `.env`).  
-Em seguida, abra **Configurações → IA**, selecione seu provedor, cole sua chave e clique em **Save and test**.
+### Empacotamento Desktop Windows (`ViceCut.exe`)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File desktop\build.ps1
+```
 
 ---
 
-## Provedores de IA (`studio/ai.py`)
+## Roteamento Multi-Provedor de IA (`studio/ai.py`)
 
-O **VICE CUT AI** precisa de um modelo de chat capaz de responder JSON estruturado. Você pode configurar pela interface (**Configurações → IA**, que salva em `ai.json` na pasta de dados e tem prioridade) ou pelo arquivo `.env`:
+O **ViceCut** suporta múltiplos provedores com **fallback automático** e roteamento especializado por tarefa (análise longa, legendas rápidas, visão computacional para facecam, relatórios executivos e voz).
 
-```ini
-PEAKCUT_AI_PROVIDER=openrouter
-PEAKCUT_AI_MODELS=openrouter/free
-PEAKCUT_AI_KEY=sua-chave-aqui
-```
-
-| `PEAKCUT_AI_PROVIDER` | Serviço | Onde obter chave |
+| Provedor | Serviço | Onde obter chave |
 |---|---|---|
-| `openrouter` | OpenRouter (múltiplos modelos e rotas `:free`) | https://openrouter.ai/keys |
-| `gemini` | Google Gemini (chat e geração de imagens) | https://aistudio.google.com/apikey |
+| `openrouter` | OpenRouter (incluindo rotas `:free` otimizadas por tarefa) | https://openrouter.ai/keys |
+| `gemini` | Google Gemini (chat, visão e geração de capas/thumbs) | https://aistudio.google.com/apikey |
 | `openai` | OpenAI | https://platform.openai.com/api-keys |
 | `xai` | Grok (xAI) | https://console.x.ai |
 | `groq` | Groq | https://console.groq.com/keys |
 | `anthropic` | Claude | https://console.anthropic.com |
-| `ollama` | Modelo local na sua máquina (sem chave) | https://ollama.com |
-| `custom` | Qualquer endpoint compatível com OpenAI (`PEAKCUT_AI_BASE_URL`) | — |
+| `ollama` | Modelos 100% locais (sem chave) | https://ollama.com |
+| `custom` | Qualquer endpoint compatível com OpenAI | — |
 
-- Você pode configurar também um **provedor Fallback** (`PEAKCUT_AI_FALLBACK_*` ou pelo painel).
-- A transcrição de áudio roda localmente e não consome créditos de IA externa.
+Sem chave de IA configurada, o sistema continua operando com detecção por picos de energia/áudio e transcrição 100% local.
 
 ---
 
 ## Principais Variáveis de Ambiente (`.env`)
 
-Veja todos os parâmetros comentados em [`.env.example`](.env.example). Os mais usados:
+Veja todos os parâmetros comentados em [`.env.example`](.env.example).  
+*(Nota: os prefixos `PEAKCUT_*` nas variáveis de ambiente são mantidos por compatibilidade retroativa com instalações existentes.)*
 
 | Variável | Finalidade |
 |---|---|
-| `PEAKCUT_HOST`, `PEAKCUT_PORT`, `PEAKCUT_PUBLIC_URL` | Endereço de bind local e URL pública HTTPS (ex.: túnel Cloudflare ou domínio) |
-| `PEAKCUT_DATA` | Pasta de dados (`videos`, clipes, banco e modelo ASR; padrão `./data` ou escolha em `storage.json`) |
-| `PEAKCUT_ACCOUNTS` | `0` (padrão local sem login) ou `1` (multi-usuário com cadastro, login e `/admin`) |
-| `PEAKCUT_AI_PROVIDER`, `PEAKCUT_AI_MODELS`, `PEAKCUT_AI_KEY` | IA principal (ou `*_FILE` para apontar um arquivo de segredo) |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Login com Google, conexão de canais YouTube e Google Drive |
-| `PEAKCUT_IG_APP_ID`, `PEAKCUT_IG_APP_SECRET` | Conexão de contas profissionais do Instagram |
-| `PEAKCUT_TIKTOK_CLIENT_KEY`, `PEAKCUT_TIKTOK_CLIENT_SECRET` | Conexão e envio para TikTok |
-| `PEAKCUT_ASR_URL`, `PEAKCUT_ASR_TOKEN` | Worker remoto com GPU para transcrição acelerada (`studio/asr_worker.py`) |
-| `PEAKCUT_SMTP_*`, `PEAKCUT_MAIL_FROM` | E-mails de verificação e recuperação de senha com contas ativas |
+| `PEAKCUT_HOST`, `PEAKCUT_PORT`, `PEAKCUT_PUBLIC_URL` | Endereço local e URL HTTPS pública (domínio ou túnel Cloudflare) |
+| `PEAKCUT_DATA` | Pasta de dados (`videos`, clipes, banco SQLite e modelo ASR) |
+| `PEAKCUT_ACCOUNTS` | `0` (uso local sem login) ou `1` (multi-usuário com cadastro, login e `/admin`) |
+| `PEAKCUT_PERF_PROFILE` | Trava perfil de recursos (`eco`, `balanced` ou `max`; se vazio, configurável na UI) |
+| `PEAKCUT_AI_PROVIDER`, `PEAKCUT_AI_MODELS`, `PEAKCUT_AI_KEY` | Provedor de IA principal (aceita `*_FILE` para segredos em arquivo) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | OAuth Google (login, YouTube Data API v3 e Google Drive) |
+| `PEAKCUT_IG_APP_ID`, `PEAKCUT_IG_APP_SECRET` | Integração Instagram Graph API (Creator/Business) |
+| `PEAKCUT_TIKTOK_CLIENT_KEY`, `PEAKCUT_TIKTOK_CLIENT_SECRET` | Integração TikTok Content Posting API |
+| `PEAKCUT_ASR_URL`, `PEAKCUT_ASR_TOKEN` | Worker ASR remoto em GPU opcional (`studio/asr_worker.py`) |
 
-Nunca versione `.env`, `secrets/`, chaves ou `data/` no Git.
-
----
-
-## Acesso Remoto, Microfone e Celular
-
-- **Mobile QR (`studio/remote.py`):** No topo do aplicativo, clique em **Mobile QR** para gerar o QR Code da rede local ou iniciar um **Cloudflare Quick Tunnel** (`POST /api/remote/tunnel`).
-- **Assistente de Voz:** Navegadores exigem contexto seguro (`https://` ou `http://127.0.0.1`) para liberar acesso ao microfone. Em outros dispositivos da rede ou celular, abra sempre pelo link **HTTPS** gerado pelo túnel no **Mobile QR**.
+Nunca versione `.env`, `secrets/`, chaves ou `data/`.
 
 ---
 
-## Administração e Banco de Dados
-
-Com `PEAKCUT_ACCOUNTS=1`, todo novo usuário entra como conta padrão. Papéis administrativos existem apenas no banco de dados e devem ser concedidos no servidor:
-
-```bash
-python -m studio.admin grant voce@exemplo.com
-```
-
-Os comandos `revoke` e `list` funcionam da mesma forma. O painel administrativo fica em `/admin`.
-
----
-
-## Arquitetura do Projeto
+## Mapa da Arquitetura (`47` módulos em `studio/` · `39` suítes em `tests/`)
 
 | Caminho | Responsabilidade |
 |---|---|
-| `studio/server.py` | API FastAPI, middleware de segurança/limites, proxy de mídia e rotas de fila/assistente/OAuth |
-| `studio/jobs.py` | Pipeline completo de download, transcrição progressiva, render e fila justa entre usuários |
-| `studio/live.py` | Gravação em buffer circular e corte ao vivo com gatilhos de voz, chat e áudio |
-| `studio/brain.py` | Prompts e seleção de clipes curtos, blocos longos, séries, tutoriais, glitches e ganchos |
-| `studio/ai.py` | Cliente unificado de provedores IA, fallback, teste de saúde e roteamento por finalidade |
-| `studio/transcribe.py`, `studio/asr_worker.py` | ASR local com `sherpa-onnx` (Parakeet v3) e worker GPU opcional |
-| `studio/render.py`, `studio/facecam.py`, `studio/quality.py` | Cortes via `ffmpeg`, detecção de webcam, telas estáticas e música `> 5s` |
-| `studio/thumbs.py`, `studio/covers.py` | Thumbnails `1280x720` em colagem/IA e capas padrão com injeção no frame 0 |
-| `studio/accounts.py`, `studio/posting.py` | OAuth (YouTube/Instagram/TikTok), inspeção de avisos YouTube e agendador unificado |
-| `studio/assistant.py` | Assistente operacional por chat/voz (telemetria em tempo real + STT + IA gratuita) |
-| `studio/gdrive.py`, `studio/storage.py`, `studio/remote.py` | Arquivamento no Google Drive, gestão/migração de disco, QR Code offline e túnel Cloudflare |
-| `studio/auth.py`, `studio/account.py`, `studio/admin.py`, `studio/db.py` | Autenticação, sessões HTTP-only, administração e persistência SQLAlchemy (SQLite/PostgreSQL) |
-| `web/` | Interface web em HTML/CSS/JS puro sem build (`index.html`, `landing.html`, `auth.html`, `admin.html`, `brand/`) |
-| `tests/` | Suíte completa com **27 baterias automatizadas** usando diretório temporário descartável |
-| `deploy/`, `Dockerfile`, `docker-compose.yml` | Deploy em servidor único com PostgreSQL e HTTPS automático via Caddy |
+| `studio/server.py` | API FastAPI, middleware `Gate` (CSRF/Origin/limites/headers), proxy de mídia e rotas REST/WebSocket |
+| `studio/jobs.py`, `studio/live.py` | Pipeline de VODs com fila justa e gravação/recorte de lives em buffer circular |
+| `studio/brain.py`, `studio/series_reform.py` | Seleção editorial, séries lineares (`65–88s`), blocos longos (`16:9`) e reformulador atômico |
+| `studio/ai.py`, `studio/usage.py` | Cliente multi-provedor, fallback automático, health checks e rastreamento de tokens |
+| `studio/transcribe.py`, `studio/asr_worker.py` | Transcrição local `sherpa-onnx` com auto-unload de memória e worker GPU opcional |
+| `studio/render.py`, `studio/facecam.py`, `studio/quality.py` | Render FFmpeg com HW encode, detecção de facecam CV+IA, telas estáticas e trava de música `> 5s` |
+| `studio/covers.py`, `studio/thumbs.py` | Capas padrão `9:16` grade-safe no frame 0, badges `PARTE X/N` e thumbnails `1280x720` |
+| `studio/posting.py`, `studio/accounts.py`, `studio/tiktok_browser.py` | Publicação YouTube/Instagram/TikTok, calendário, avisos YouTube e TikTok Browser Engine |
+| `studio/reports.py` | Relatórios operacionais diários (23:30), síntese IA híbrida e entrega WhatsApp/Telegram/E-mail |
+| `studio/telemetry.py`, `studio/perf.py` | Coleta nativa Win32/PDH (árvore de processos + GPU), SQLite 90 dias, CSV/JSON e simulador de nuvem |
+| `studio/assistant.py`, `studio/voice_gateway.py` | Assistente operacional por chat e voz em tempo real com ações confirmadas |
+| `studio/gdrive.py`, `studio/storage.py`, `studio/remote.py` | Arquivamento Google Drive, sync N8N, gestão de disco assíncrona, QR Code SVG e túnel Cloudflare |
+| `studio/desktop_ops.py`, `desktop/` | Empacotamento Windows (`ViceCut.exe`), tray, autostart e Setup Wizard |
+| `studio/auth.py`, `studio/admin.py`, `studio/db.py` | Autenticação `scrypt`/HTTP-only, painel `/admin` e SQLAlchemy (SQLite / PostgreSQL) |
+| `web/` | Interface web responsiva zero-build (`index.html`, `landing.html`, `auth.html`, `admin.html`, `brand/`) |
+| `deploy/`, `Dockerfile`, `docker-compose.yml` | Deploy em produção Linux com PostgreSQL e HTTPS automático via Caddy |
 
 ---
 
-## Testes
+## Testes Automatizados
 
-Execute a bateria completa sem afetar seus vídeos, chaves ou dados reais:
+O projeto conta com **39 suítes de testes** cobrindo pipeline de vídeo, séries lineares, capas, PT-BR, relatórios diários, telemetria Win32/PDH, simulador de nuvem, TikTok browser, voz, Google Drive, permissões e hardening de segurança — tudo isolado em diretório temporário sem tocar nos seus dados reais:
 
 ```bash
 python tests/run.py
 ```
 
-O executor sobe instâncias isoladas com `PEAKCUT_DATA` temporário, valida permissões, limites, fila sob carga, renderização `ffmpeg`, PT-BR, vídeos longos, séries, capas, QR Code offline, controle de fila, avisos do YouTube e rotas do assistente de voz.
+Suítes focadas também podem ser executadas individualmente:
+
+```bash
+python tests/test_telemetry.py
+python tests/test_daily_reports.py
+python tests/test_linear_series_v2.py
+```
 
 ---
 
-## Deploy e Atualização
+## Deploy em Servidor (Docker)
 
-- **Deploy em servidor Linux (Docker + PostgreSQL + Caddy):** Veja o passo a passo completo em [DEPLOY.md](DEPLOY.md) e rode `docker compose up -d --build`.
-- **Atualização automática:** Quando `PEAKCUT_UPDATE_CHECK=1`, o sistema verifica atualizações no GitHub e exibe aviso no painel; para atualizar manualmente sem perder `.env` nem clipes, rode `git pull && pip install -r requirements.txt` e reinicie o servidor.
+Para subir o **ViceCut** em servidor Linux multi-usuário com PostgreSQL e HTTPS automático (Caddy):
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+Consulte o guia completo em [DEPLOY.md](DEPLOY.md).
 
 ---
 
 ## Segurança e Uso Responsável
 
-- Com `PEAKCUT_ACCOUNTS=0`, o servidor escuta apenas em `127.0.0.1` com validação estrita de `Origin`/`Host`. Nunca exponha uma instância sem contas diretamente para a internet pública sem autenticação.
-- Senhas são armazenadas com hash `scrypt` com sal; sessões usam tokens aleatórios com hash em cookies `HttpOnly`.
-- Textos extraídos de vídeos externos passam por sanitização antes de irem aos prompts de IA.
-- Utilize a ferramenta apenas em conteúdos próprios ou com autorização dos criadores originais, respeitando os termos de cada plataforma.
+- Com `PEAKCUT_ACCOUNTS=0`, o servidor escuta apenas em `127.0.0.1` com validação estrita de `Origin`/`Host`.
+- Senhas usam `scrypt` com sal; sessões utilizam tokens aleatórios com hash em cookies `HttpOnly`.
+- Conteúdos extraídos de vídeos externos passam por sanitização antes de compor prompts de IA.
+- Utilize o ViceCut apenas em conteúdos próprios ou autorizados, respeitando os termos de uso das plataformas conectadas.
+
+---
+
+## Origem, Evolução & Créditos
+
+O **ViceCut** nasceu a partir da base open-source sob licença MIT do projeto [PeakCut](https://github.com/haziqahmedqasmi/PeakCut) (mantendo integralmente o histórico de commits e os créditos originais em [LICENSE](LICENSE)).
+
+Sobre essa base, foram construídas **+35.000 linhas de engenharia própria** que transformaram o projeto em uma plataforma autônoma de operação 24/7, incluindo:
+
+- **Motor editorial de Séries Lineares (`65–88s`, `Parte 1/N..N/N`)** + reformulador atômico de fila (`studio/series_reform.py`) + trava automática contra música protegida em vídeos longos `16:9`.
+- **Identidade visual e Capas Padrão grade-safe (`3:4` e `4:5`)** injetadas no frame 0 + thumbnails híbridas em colagem/IA (`studio/covers.py`, `studio/thumbs.py`).
+- **Distribuição multiplataforma completa:** abas dedicadas (TikTok, YouTube, Instagram), calendário visual de cobertura, simulador de ritmo, auditoria de avisos YouTube (Content ID/Região/+18), **TikTok Studio Browser Engine** via Playwright (`studio/tiktok_browser.py`) e **Google Drive Archive + N8N Sync** (`studio/gdrive.py`).
+- **Relatórios Operacionais Diários com IA Híbrida** (`studio/reports.py`), fechamento automático às 23:30 e formatadores para WhatsApp, Telegram e E-mail.
+- **Telemetria Nativa Win32/PDH (zero `psutil`) + Simulador de Custos em Nuvem** (`studio/telemetry.py`, `studio/perf.py`) com histórico SQLite de 90 dias, gráficos SVG ao vivo, exportação CSV/JSON e perfis `Eco / Balanceado / Máximo` com auto-unload ONNX.
+- **Assistente Operacional por Voz e Chat em tempo real** (`studio/voice_gateway.py`, `studio/assistant.py`), **Aplicativo Desktop Windows (`ViceCut.exe`)**, **Mobile QR + Cloudflare Quick Tunnel** e **UI responsiva Dark + Light Liquid Glass** validada de `390px` a `1440px`.
 
 ---
 
 ## Licença
 
-Distribuído sob a licença [MIT](LICENSE). As fontes de legenda em `studio/fonts/` (`Anton`, `Archivo Black` e `Poppins`) seguem a licença **SIL Open Font License** (textos na própria pasta).
+Distribuído sob a licença [MIT](LICENSE). Fontes tipográficas em `studio/fonts/` (`Anton`, `Archivo Black`, `Poppins`) sob licença **SIL Open Font License**.

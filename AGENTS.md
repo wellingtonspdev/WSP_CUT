@@ -1,17 +1,16 @@
-# Working on PeakCut
+# Working on ViceCut (`VICE CUT AI`)
 
-A short map for contributors and AI coding assistants.
+A short map for contributors and coding assistants.
 
-## Installing or updating PeakCut for someone
+## Installing or updating ViceCut for someone
 
-**Before installing, ask the person where to put it**, and suggest a short, permanent folder: `C:\peakcut` on
-Windows, `~/peakcut` on a Mac or Linux. Do not just clone into the folder you happen to be running in: AI assistants
-often run in a temporary, scratch or session workspace, which gets deleted, and whose path is long enough that
-Windows cannot load the speech library (Windows can't open files whose full path is over 260 characters; the error
-is "DLL load failed ... The filename or extension is too long"). Tell the person where you put it.
+**Before installing, ask the person where to put it**, and suggest a short, permanent folder: `C:\vicecut` on
+Windows, `~/vicecut` on a Mac or Linux. Do not just clone into the folder you happen to be running in: automated
+workspaces often use a temporary or deeply nested folder whose path exceeds Windows' 260-character limit and breaks
+loading speech DLLs ("DLL load failed ... The filename or extension is too long"). Tell the person where you put it.
 
-**When updating**, look at where PeakCut is first. If its folder path is long (roughly over 100 characters) or inside
-a temporary or assistant workspace, ask the person whether to move it to `C:\peakcut` (or `~/peakcut`) as part of the
+**When updating**, look at where ViceCut is first. If its folder path is long (roughly over 100 characters) or inside
+a temporary workspace, ask the person whether to move it to `C:\vicecut` (or `~/vicecut`) as part of the
 update. Moving is safe when done like this: clone the latest version into the new folder, copy over `.env`,
 `storage.json` and the `data` folder if there is one (the videos and clips; `storage.json` may point to a data folder
 elsewhere, which then stays where it is), install the requirements, start it from the new folder, check the clips
@@ -41,8 +40,10 @@ are there, and only then offer to delete the old folder. Never delete anything w
 | `studio/render.py` | Cutting, layouts and captions (ffmpeg and Pillow) |
 | `studio/media.py` | Downloading (yt-dlp), probing, audio |
 | `studio/auth.py`, `studio/account.py`, `studio/admin.py` | Sign-in, deleting things, the admin dashboard |
+| `studio/reports.py` | Daily operational reports (23:30 closing), hybrid AI summaries and WhatsApp/Telegram/Email formatters |
+| `studio/telemetry.py`, `studio/perf.py` | Native Win32/PDH machine & process-tree telemetry, SQLite 90d history, CSV/JSON export and cloud cost simulator |
 | `studio/db.py` | Database tables (SQLAlchemy core; SQLite or PostgreSQL) |
-| `web/index.html` | The whole signed-in app, one file, no build step |
+| `web/index.html` | The whole signed-in app, one responsive file (Dark & Light Liquid Glass), no build step |
 
 ## Rules worth knowing
 

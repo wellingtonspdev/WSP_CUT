@@ -35,6 +35,7 @@ venv/
 # ---- local planning and reference checkouts (never publish)
 _local_plans/
 _references/
+docs/superpowers/
 .peakcut-test-*/
 
 # ---- desktop build outputs and vendored binaries
