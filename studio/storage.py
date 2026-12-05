@@ -9,30 +9,65 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 from . import config, load
 
-_used = {"at": 0.0, "bytes": 0}
+_used_lock = threading.Lock()
+_used = {"at": 0.0, "bytes": 0, "scanning": False}
 
 
 def _size(folder: Path) -> int:
     total = 0
-    for root, _dirs, files in os.walk(folder):
-        for f in files:
-            try:
-                total += os.path.getsize(os.path.join(root, f))
-            except OSError:
-                pass
+    stack = [str(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 
-def used_bytes() -> int:
-    """How much PeakCut's folder holds. Added up at most once a minute."""
-    if time.time() - _used["at"] > 60:
-        _used.update(at=time.time(), bytes=_size(config.DATA_DIR))
-    return _used["bytes"]
+def _refresh_used_bg() -> None:
+    try:
+        b = _size(config.DATA_DIR)
+        with _used_lock:
+            _used["bytes"] = b
+            _used["at"] = time.time()
+    finally:
+        with _used_lock:
+            _used["scanning"] = False
+
+
+def used_bytes(wait_first_sec: float = 0.35) -> int:
+    """How much PeakCut's folder holds. Cached for 5 min and refreshed asynchronously so /api/storage never blocks."""
+    now = time.time()
+    t = None
+    first = False
+    with _used_lock:
+        stale = (now - _used["at"] > 300) or (_used["at"] == 0.0)
+        first = _used["at"] == 0.0
+        if stale and not _used["scanning"]:
+            _used["scanning"] = True
+            t = threading.Thread(target=_refresh_used_bg, daemon=True, name="storage-scan")
+            t.start()
+        cur = _used["bytes"]
+    if t is not None and first and wait_first_sec > 0:
+        t.join(timeout=wait_first_sec)
+        with _used_lock:
+            cur = _used["bytes"]
+    return cur
 
 
 def drive_of(path: Path) -> str:

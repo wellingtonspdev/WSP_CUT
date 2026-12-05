@@ -11,7 +11,24 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import brain, config, creators, ctx, facecam, games, load, media, quality, render, roman, safe, transcribe, usage
+from . import brain, config, creators, ctx, facecam, games, jsonx, load, media, perf, quality, render, roman, safe, transcribe, usage
+
+_INITIAL_JOB_WORKERS = config.JOB_WORKERS
+_last_disk_save: dict[str, float] = {}
+_SAVE_DEBOUNCE_SEC = 20.0
+
+
+def _effective_job_workers() -> int:
+    if config.JOB_WORKERS != _INITIAL_JOB_WORKERS:
+        return max(1, int(config.JOB_WORKERS))
+    return max(1, int(perf.current()["job_workers"]))
+
+
+def apply_profile():
+    """Wake waiting queue workers when performance profile raises concurrency."""
+    with _q.cv:
+        _q.cv.notify_all()
+
 
 class _FairQueue:
     """Whose video is next. Each person has their own line and the lines take turns, so someone who adds ten
@@ -33,7 +50,7 @@ class _FairQueue:
         after the last one started, so its weight is already showing in the measurements."""
         if self.running == 0:
             return True
-        return self.running < config.JOB_WORKERS and time.time() - self.last_start > 6 and not load.busy()
+        return self.running < _effective_job_workers() and time.time() - self.last_start > 6 and not load.busy()
 
     def done(self):
         with self.cv:
@@ -67,7 +84,10 @@ class _FairQueue:
                 elif self.held:
                     self.held = False
                     self.epoch += 1
-                self.cv.wait(1.0)             # looked at again every second: the line moves the moment there is room
+                if self.held or (not quick_only and self.turn):
+                    self.cv.wait(1.0)         # re-check every second only while work is actually waiting
+                else:
+                    self.cv.wait()            # queue empty: sleep with zero idle CPU wakeups until put() notifies
             self.epoch += 1
             self.held = False
             self.running += 1
@@ -171,18 +191,22 @@ def public(job) -> dict:
     out = {k: v for k, v in job.items() if k not in HIDDEN}
     out["source"] = {k: v for k, v in job["source"].items() if k != "path"}
     jdir = Path(job["dir"]) if job.get("dir") else None
-    out["clips"] = [
-        {
-            **{k: v for k, v in c.items() if k not in ("src", "fixed_words", "fixed_for")},
-            "local": bool(
-                jdir
-                and c.get("file")
-                and Path(str(c["file"])).name
-                and (jdir / "clips" / Path(str(c["file"])).name).is_file()
-            ),
-        }
-        for c in job["clips"]
-    ]
+    clips_out = []
+    for c in job["clips"]:
+        fname = Path(str(c["file"])).name if c.get("file") else ""
+        # Cache local file existence for archived/stable clips while staying accurate when archived or deleted
+        if c.get("drive") and c.get("_local") is False:
+            is_local = False
+        elif fname and jdir:
+            is_local = (jdir / "clips" / fname).is_file()
+            c["_local"] = is_local
+        else:
+            is_local = False
+        clips_out.append({
+            **{k: v for k, v in c.items() if k not in ("src", "fixed_words", "fixed_for", "_local")},
+            "local": is_local,
+        })
+    out["clips"] = clips_out
     ai = job.get("ai") or {}
     out["ai"] = {"tokens": ai.get("tokens", 0), "note": ai.get("note", ""), "used": bool(ai.get("model"))}   # never the model, never raw errors
     if job.get("status") == "queued":
@@ -195,13 +219,17 @@ def public(job) -> dict:
     return out
 
 
-def save(job):
-    ctx.bump(job.get("user"))
+def save(job, urgent: bool = True, section: str = "all"):
+    ctx.bump(job.get("user"), section=section)
+    jid = str(job.get("id") or "")
+    now = time.time()
+    if not urgent and jid and (now - _last_disk_save.get(jid, 0.0)) < _SAVE_DEBOUNCE_SEC:
+        return
     with _lock:
         d = Path(job["dir"])
         for _ in range(5):
             try:
-                text = json.dumps(job, indent=1)
+                text = jsonx.dumps(job, pretty=True)
                 break
             except RuntimeError:  # changed mid-dump by another thread
                 time.sleep(0.05)
@@ -210,6 +238,8 @@ def save(job):
         tmp = d / "job.json.tmp"
         tmp.write_text(text, encoding="utf-8")
         tmp.replace(d / "job.json")
+        if jid:
+            _last_disk_save[jid] = now
 
 
 def _set(job, **kw):
@@ -788,8 +818,7 @@ def _run_job(job):
         if clip["status"] != "error":
             render_one(job, clip, words_now)
 
-    cpus = os.cpu_count() or 4
-    renders = ThreadPoolExecutor(2 if cpus < 8 else min(6, cpus // 6))  # more clips made at once on a bigger machine
+    renders = ThreadPoolExecutor(max(1, int(perf.current()["clip_renders"])))  # profile-controlled parallel renders
     futures = []
     step = BLOCK * 16000 if span > PROGRESSIVE_FROM else hi - lo
     blocks = [(x, min(hi, x + step)) for x in range(lo, hi, step)] or [(lo, hi)]
@@ -1302,7 +1331,8 @@ def start():
     load.start()
     load_all()
     _pick_up_after_restart()
-    for _ in range(max(1, config.JOB_WORKERS)):
+    pool_threads = min(max(1, config.JOB_WORKERS), max(4, perf.current()["job_workers"]))
+    for _ in range(pool_threads):
         threading.Thread(target=_worker, daemon=True).start()
     threading.Thread(target=_worker, args=(True,), daemon=True).start()   # re-making a single clip never waits behind whole videos
     threading.Thread(target=_live_worker, daemon=True).start()

@@ -1,16 +1,21 @@
 """Domain gateway, ephemeral WebSocket tickets, 2-stage confirmations, audit log, and secret-scrubbing for Pipecat."""
+import atexit
 import hmac
 import json
+import os
 import re
 import secrets
+import subprocess
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import sqlalchemy as sa
 
-from . import accounts, ai, assistant, brain, config, creators, ctx, db, gdrive, jobs, live, load, notices, posting, remote, usage
+from . import accounts, ai, assistant, brain, config, creators, ctx, db, gdrive, jobs, live, load, net, notices, perf, posting, remote, usage
 
 TICKET_TTL_SECS = 30.0
 CONFIRM_TTL_SECS = 60.0
@@ -143,6 +148,132 @@ def release_session(uid: str, session_id: str):
             mine.discard(session_id)
             if not mine:
                 _active_sessions.pop(uid, None)
+        still_active = sum(len(s) for s in _active_sessions.values())
+    if still_active == 0:
+        _schedule_voice_idle_stop()
+
+
+# ------------------------------------------------------------------ On-demand local voice_service lifecycle
+_voice_proc_lock = threading.Lock()
+_voice_proc: subprocess.Popen | None = None
+_voice_idle_timer: threading.Timer | None = None
+
+
+def _is_local_voice_url() -> bool:
+    host = (urlparse(config.VOICE_URL).hostname or "").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def _find_voice_python() -> Path | None:
+    root = config.ROOT
+    cands = [
+        root / ".venv-voice" / "Scripts" / "python.exe",
+        root / ".venv-voice" / "bin" / "python",
+        config.APP_DIR / ".venv-voice" / "Scripts" / "python.exe",
+    ]
+    for p in cands:
+        if p.is_file():
+            return p
+    return None
+
+
+def _voice_health_ok(timeout: float = 1.5) -> bool:
+    try:
+        r = net.get(config.VOICE_URL + "/healthz", timeout=timeout)
+        return r.status_code == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ensure_voice_service(timeout_sec: float = 12.0) -> bool:
+    """Ensure voice_service is reachable, spawning the local .venv-voice process on demand if needed."""
+    global _voice_proc, _voice_idle_timer
+    if _voice_health_ok(timeout=1.2):
+        with _voice_proc_lock:
+            if _voice_idle_timer is not None:
+                _voice_idle_timer.cancel()
+                _voice_idle_timer = None
+        return True
+    if config.env("PEAKCUT_VOICE_MANAGED", "1") == "0" or not _is_local_voice_url():
+        return False
+    py = _find_voice_python()
+    if py is None:
+        return False
+    with _voice_proc_lock:
+        if _voice_idle_timer is not None:
+            _voice_idle_timer.cancel()
+            _voice_idle_timer = None
+        if _voice_proc is None or _voice_proc.poll() is not None:
+            env = dict(os.environ)
+            env["VOICE_IDLE_UNLOAD_SEC"] = str(perf.current()["voice_idle_unload_sec"])
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            log_out = open(config.DATA_DIR / "voice.out.log", "ab")
+            log_err = open(config.DATA_DIR / "voice.err.log", "ab")
+            try:
+                _voice_proc = subprocess.Popen(
+                    [str(py), "-m", "voice_service.app"],
+                    cwd=str(config.ROOT),
+                    env=env,
+                    stdout=log_out,
+                    stderr=log_err,
+                    creationflags=flags,
+                )
+            except OSError:
+                _voice_proc = None
+                return False
+            finally:
+                log_out.close()
+                log_err.close()
+    deadline = time.time() + max(2.0, float(timeout_sec))
+    while time.time() < deadline:
+        if _voice_health_ok(timeout=1.2):
+            return True
+        if _voice_proc is not None and _voice_proc.poll() is not None:
+            return False
+        time.sleep(0.35)
+    return _voice_health_ok(timeout=1.2)
+
+
+def _schedule_voice_idle_stop():
+    global _voice_idle_timer
+    idle_sec = max(30, int(perf.current()["voice_idle_unload_sec"]))
+    with _voice_proc_lock:
+        if _voice_proc is None or _voice_proc.poll() is not None:
+            return
+        if _voice_idle_timer is not None:
+            _voice_idle_timer.cancel()
+
+        def _maybe_stop():
+            with _lock:
+                busy = sum(len(s) for s in _active_sessions.values()) > 0
+            if not busy:
+                stop_voice_service()
+
+        _voice_idle_timer = threading.Timer(idle_sec, _maybe_stop)
+        _voice_idle_timer.daemon = True
+        _voice_idle_timer.start()
+
+
+def stop_voice_service():
+    """Terminate the managed local voice_service subprocess if PeakCut spawned it."""
+    global _voice_proc, _voice_idle_timer
+    with _voice_proc_lock:
+        if _voice_idle_timer is not None:
+            _voice_idle_timer.cancel()
+            _voice_idle_timer = None
+        proc, _voice_proc = _voice_proc, None
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=4)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+atexit.register(stop_voice_service)
 
 
 def sanitize_text(val: Any, limit: int = 240) -> str:

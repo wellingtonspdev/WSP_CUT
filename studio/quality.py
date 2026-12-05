@@ -18,6 +18,7 @@ video, and clips are then checked against that map.
 from __future__ import annotations
 
 import math
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -27,6 +28,7 @@ import numpy as np
 from . import config
 
 _FFMPEG = "ffmpeg"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 _PTS = re.compile(r"pts_time:([0-9.]+)")
 _YAVG = re.compile(r"lavfi\.signalstats\.YAVG=([0-9.]+)")
@@ -35,15 +37,14 @@ _YAVG = re.compile(r"lavfi\.signalstats\.YAVG=([0-9.]+)")
 def motion_map(path: str | Path, bucket: float = 2.0) -> list[tuple[float, float]]:
     """(time, motion) for every bucket of the video, or nothing if it cannot be read.
 
-    Motion is the mean luma difference between consecutive frames: near zero for a
-    frozen screen, high for anything actually moving."""
+    Downscales to 160x90 gray @ 2fps before tblend+signalstats (~1000x less CPU than 1080p@60)."""
     try:
         proc = subprocess.run(
             [_FFMPEG, "-hide_banner", "-loglevel", "error",
              "-i", str(path),
-             "-vf", "tblend=all_mode=difference,signalstats,metadata=print:file=-",
+             "-vf", "fps=2,scale=160:90:flags=fast_bilinear,format=gray,tblend=all_mode=difference,signalstats,metadata=print:file=-",
              "-an", "-f", "null", "-"],
-            capture_output=True, text=True, timeout=900,
+            capture_output=True, text=True, timeout=900, creationflags=NO_WINDOW,
         )
     except Exception:  # noqa: BLE001 - a missing ffmpeg must not stop a job
         return []
@@ -171,6 +172,7 @@ def detect_music_audio(audio: np.ndarray | None, words: list[dict] | None = None
 
     tonal = [False] * n_frames
     audible_nonspeech = [False] * n_frames
+    cand_indices: list[int] = []
     sp_idx = 0
     for i in range(n_frames):
         t0 = start + i * 0.5
@@ -179,26 +181,42 @@ def detect_music_audio(audio: np.ndarray | None, words: list[dict] | None = None
             sp_idx += 1
         if sp_idx < len(speech) and speech[sp_idx][0] <= t1:
             continue
-        chunk = seg[i * hop: i * hop + hop]
-        rms = float(math.sqrt(float(np.mean(chunk * chunk)) + 1e-12))
-        rms_db = 20.0 * math.log10(rms)
-        if rms_db <= -38.0:
-            continue
-        audible_nonspeech[i] = True
-        mag2 = np.abs(np.fft.rfft(chunk * win)) ** 2
-        low_e = float(mag2[lo_a:lo_b].sum())
-        mid = mag2[mi_a:mi_b]
-        if len(mid) < 12:
-            continue
-        mid_e = float(mid.sum())
-        if mid_e / (low_e + 1e-12) <= 0.12:
-            continue
-        geom = float(np.exp(np.mean(np.log(mid + 1e-12))))
-        arith = float(np.mean(mid)) + 1e-12
-        sfm = geom / arith
-        top12 = float(np.sort(mid)[-12:].sum()) / (mid_e + 1e-12)
-        if sfm < 0.25 and top12 > 0.35:
-            tonal[i] = True
+        cand_indices.append(i)
+
+    if cand_indices:
+        # Vectorized batch RMS + 2D rfft only over non-speech audible frames
+        frames_all = seg[: n_frames * hop].reshape(n_frames, hop)
+        idx_arr = np.asarray(cand_indices, dtype=np.intp)
+        cand_frames = frames_all[idx_arr]
+        rms_vals = np.sqrt(np.mean(cand_frames * cand_frames, axis=1) + 1e-12)
+        rms_db = 20.0 * np.log10(rms_vals)
+        aud_mask = rms_db > -38.0
+        aud_indices = idx_arr[aud_mask]
+        for i in aud_indices:
+            audible_nonspeech[int(i)] = True
+        if len(aud_indices) > 0:
+            aud_frames = cand_frames[aud_mask]
+            # Process in batches of 256 frames to keep peak temporary memory tiny
+            for b0 in range(0, len(aud_indices), 256):
+                b1 = min(len(aud_indices), b0 + 256)
+                spec = np.fft.rfft(aud_frames[b0:b1] * win, axis=1)
+                mag2 = (spec.real * spec.real + spec.imag * spec.imag)
+                low_e = mag2[:, lo_a:lo_b].sum(axis=1)
+                mid = mag2[:, mi_a:mi_b]
+                if mid.shape[1] < 12:
+                    continue
+                mid_e = mid.sum(axis=1)
+                ratio_ok = (mid_e / (low_e + 1e-12)) > 0.12
+                if not np.any(ratio_ok):
+                    continue
+                geom = np.exp(np.mean(np.log(mid + 1e-12), axis=1))
+                arith = np.mean(mid, axis=1) + 1e-12
+                sfm = geom / arith
+                top12_part = np.partition(mid, -12, axis=1)[:, -12:]
+                top12 = top12_part.sum(axis=1) / (mid_e + 1e-12)
+                is_tonal = ratio_ok & (sfm < 0.25) & (top12 > 0.35)
+                for local_k in np.flatnonzero(is_tonal):
+                    tonal[int(aud_indices[b0 + int(local_k)])] = True
 
     # 1) Contiguous tonal stretch > min_seconds
     need_frames = int(math.floor(min_seconds / 0.5)) + 1

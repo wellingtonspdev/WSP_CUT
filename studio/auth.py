@@ -43,7 +43,17 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-_DUMMY = hash_password(secrets.token_hex(8))  # checked when the email is unknown, so timing does not reveal which emails exist
+_DUMMY: str | None = None
+
+
+def _dummy_hash() -> str:
+    """Lazily build a dummy scrypt hash only when login actually checks an unknown email (saves 32 MB on startup)."""
+    global _DUMMY
+    if _DUMMY is None:
+        with _lock:
+            if _DUMMY is None:
+                _DUMMY = hash_password(secrets.token_hex(8))
+    return _DUMMY
 
 
 def _check_password_rules(password: str):
@@ -212,7 +222,7 @@ def login(email: str, password: str):
     if u and not u.password_hash and u.google_sub and not u.disabled:
         raise AuthError("This account uses Google. Choose Continue with Google, or use Forgot password to add a password.")
     if not u or not u.password_hash:
-        verify_password(password, _DUMMY)            # same timing whether or not the email exists
+        verify_password(password, _dummy_hash())     # same timing whether or not the email exists
         raise AuthError("That email and password don't match.")
     if not verify_password(password, u.password_hash):
         raise AuthError("That email and password don't match.")

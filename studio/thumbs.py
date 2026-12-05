@@ -25,6 +25,10 @@ def _short_text(text: str) -> str:
     return " ".join(words[:4]).upper()[:36]
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=64)
 def _load_font(size: int):
     for name in ("Anton-Regular.ttf", "Poppins-ExtraBold.ttf"):
         p = config.FONTS_DIR / name
@@ -34,6 +38,15 @@ def _load_font(size: int):
             except OSError:
                 continue
     return ImageFont.load_default()
+
+
+@lru_cache(maxsize=4)
+def _cached_l2_overlay(path_str: str) -> Image.Image:
+    with Image.open(path_str) as ovim:
+        ov_rgba = ovim.convert("RGBA")
+        if ov_rgba.size != (THUMB_W, THUMB_H):
+            ov_rgba = ov_rgba.resize((THUMB_W, THUMB_H), Image.Resampling.LANCZOS, reducing_gap=3.0)
+        return ov_rgba
 
 
 def _try_ai_thumb(frame_bytes: bytes, text: str) -> bytes | None:
@@ -312,10 +325,7 @@ def _compose_l2_hud(
     ImageDraw.Draw(rmask).polygon([(888, 0), (THUMB_W, 0), (THUMB_W, THUMB_H), (706, THUMB_H)], fill=255)
     canvas.paste(right_layer, (0, 0), rmask)
 
-    with Image.open(ov_path) as ovim:
-        ov_rgba = ovim.convert("RGBA")
-        if ov_rgba.size != (THUMB_W, THUMB_H):
-            ov_rgba = ov_rgba.resize((THUMB_W, THUMB_H), Image.Resampling.LANCZOS)
+    ov_rgba = _cached_l2_overlay(str(ov_path))
     canvas = Image.alpha_composite(canvas.convert("RGBA"), ov_rgba).convert("RGB")
     draw = ImageDraw.Draw(canvas)
 
@@ -425,8 +435,12 @@ def generate(
         if not frame_path.is_file():
             run(["ffmpeg", "-y", "-v", "error", "-ss", "0.00", "-i", str(src), "-frames:v", "1", "-strict", "unofficial", "-q:v", "2", str(frame_path)])
         candidates = [frame_path] if frame_path.is_file() else []
+        # Local mode only needs hero + 1 secondary frame (saves 1 ffmpeg call per thumbnail)
         alt_times = [max(0.0, t - 2.5) if t >= 2.6 else max(0.0, t * 0.35), t + 2.5]
+        need_alts = 2 if mode == "ai" else 1
         for idx, at in enumerate(alt_times, 1):
+            if len(candidates) >= 1 + need_alts:
+                break
             if abs(at - t) < 0.25:
                 continue
             ap = work / f"alt{idx}.jpg"

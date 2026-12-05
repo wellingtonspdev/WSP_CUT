@@ -107,7 +107,11 @@ def _clean(data: dict) -> dict:
     return out
 
 
+import collections
+from . import jsonx
+
 _mem: dict = {}   # user -> {creator id: creator}. The files stay the truth; this saves re-reading them on every page check.
+_log_mem: dict[tuple[str, str], collections.deque] = {}  # (uid, cid) -> newest-last ring buffer of recent log entries
 
 
 def _mine() -> dict:
@@ -129,6 +133,8 @@ def _mine() -> dict:
 def forget(uid: str):
     """Files were changed from outside this module (old data moved in): read them again next time."""
     _mem.pop(uid, None)
+    for k in [k for k in list(_log_mem) if k[0] == uid]:
+        _log_mem.pop(k, None)
     ctx.bump(uid)
 
 
@@ -215,27 +221,47 @@ def set_profiles(cid, profiles: dict, extra: dict = None):
 def log(cid, msg: str):
     if not cid or ctx.uid_or_none() is None or not root(cid).exists():
         return
+    u = ctx.uid()
     path = root(cid) / "log.jsonl"
+    entry = {"t": time.time(), "msg": msg}
     with _lock:
         with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"t": time.time(), "msg": msg}) + "\n")
+            f.write(jsonx.dumps(entry) + "\n")
+        key = (u, str(cid))
         try:
-            if path.stat().st_size > LOG_MAX_BYTES:         # a stream that runs for weeks must not grow this for ever
+            st = path.stat()
+            if st.st_size > LOG_MAX_BYTES:         # a stream that runs for weeks must not grow this for ever
                 keep = path.read_text(encoding="utf-8", errors="ignore").splitlines()[-LOG_KEEP_LINES:]
                 path.write_text("\n".join(keep) + "\n", encoding="utf-8")
+                st = path.stat()
+            rec = _log_mem.get(key)
+            if rec is not None:
+                rec[2].append(entry)
+                _log_mem[key] = (st.st_mtime_ns, st.st_size, rec[2])
         except OSError:
-            pass
-    ctx.bump()
+            _log_mem.pop(key, None)
+    ctx.bump(section="creators")
 
 
 LOG_MAX_BYTES, LOG_KEEP_LINES, LOG_TAIL_BYTES = 1_000_000, 500, 64 * 1024
 
 
 def read_log(cid, n=40) -> list:
-    """The newest n lines, newest first. Only the end of the file is read: the page asks for this all the time."""
+    """The newest n lines, newest first. Served from an in-memory ring buffer whenever log.jsonl is unchanged."""
+    u = ctx.uid_or_none()
+    key = (u or "", str(cid))
     f = root(cid) / "log.jsonl"
     try:
-        size = f.stat().st_size
+        st = f.stat()
+        size = st.st_size
+    except OSError:
+        return []
+    if n <= 80:
+        with _lock:
+            rec = _log_mem.get(key)
+            if rec is not None and rec[0] == st.st_mtime_ns and rec[1] == size:
+                return list(reversed(rec[2]))[:n]
+    try:
         with f.open("rb") as h:
             h.seek(max(0, size - LOG_TAIL_BYTES))
             raw = h.read()
@@ -244,10 +270,12 @@ def read_log(cid, n=40) -> list:
     lines = raw.decode("utf-8", errors="ignore").splitlines()
     if size > LOG_TAIL_BYTES:
         lines = lines[1:]                                   # the first one starts in the middle of a line
-    out = []
-    for x in reversed(lines[-n:]):
+    parsed = []
+    for x in lines[-max(n, 80):]:
         try:
-            out.append(json.loads(x))
+            parsed.append(jsonx.loads(x))
         except ValueError:
             pass
-    return out
+    with _lock:
+        _log_mem[key] = (st.st_mtime_ns, size, collections.deque(parsed[-80:], maxlen=80))
+    return list(reversed(parsed))[:n]

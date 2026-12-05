@@ -26,10 +26,13 @@ Only numpy and ffmpeg, which are already here.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
 import numpy as np
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 W, H = 320, 180            # the picture is looked at small: only the lines matter
 MAX_FRAMES = 24            # frames spread through the video
@@ -45,16 +48,27 @@ MATCH = 0.35               # how much a box the AI points at must cover a measur
 EDGE = 2.2                 # how much brighter than the average line a border must be
 
 
-def _frames(path: str | Path, count: int = MAX_FRAMES) -> np.ndarray:
-    """The video as a few grey frames, spread through it."""
+def _frames(path: str | Path, count: int = MAX_FRAMES, dur: float | None = None) -> np.ndarray:
+    """The video as a few grey frames, spread through it. Uses keyframe-only decode on longer videos."""
     try:
-        dur = _duration(path)
-        rate = max(count / dur, 0.02) if dur > 0 else 0.2
+        d = _duration(path) if dur is None else float(dur)
+        rate = max(count / d, 0.02) if d > 0 else 0.2
+        size = W * H
+        if d > 45.0:
+            proc_kf = subprocess.run(
+                ["ffmpeg", "-v", "error", "-skip_frame", "nokey", "-i", str(path),
+                 "-vf", f"fps={rate:.4f},scale={W}:{H},format=gray",
+                 "-frames:v", str(count), "-f", "rawvideo", "-"],
+                capture_output=True, timeout=180, creationflags=NO_WINDOW)
+            raw_kf = proc_kf.stdout or b""
+            n_kf = len(raw_kf) // size
+            if n_kf >= 8:
+                return np.frombuffer(raw_kf[:n_kf * size], dtype=np.uint8).reshape(n_kf, H, W)
         proc = subprocess.run(
             ["ffmpeg", "-v", "error", "-i", str(path),
              "-vf", f"fps={rate:.4f},scale={W}:{H},format=gray",
              "-frames:v", str(count), "-f", "rawvideo", "-"],
-            capture_output=True, timeout=180)
+            capture_output=True, timeout=180, creationflags=NO_WINDOW)
     except Exception:  # noqa: BLE001 - no ffmpeg or an unreadable file: no facecam, not a failure
         return np.zeros((0, H, W), dtype=np.uint8)
     raw = proc.stdout or b""
@@ -65,14 +79,37 @@ def _frames(path: str | Path, count: int = MAX_FRAMES) -> np.ndarray:
     return np.frombuffer(raw[:n * size], dtype=np.uint8).reshape(n, H, W)
 
 
-def _duration(path: str | Path) -> float:
+def _probe_meta(path: str | Path) -> tuple[int, int, float]:
+    """Read (width, height, duration) in a single ffprobe call instead of separate probes."""
     try:
-        proc = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                               "-of", "default=nw=1:nk=1", str(path)],
-                              capture_output=True, text=True, timeout=60)
-        return float((proc.stdout or "").strip() or 0)
+        proc = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height:format=duration",
+             "-of", "default=nw=1", str(path)],
+            capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW)
     except Exception:  # noqa: BLE001
-        return 0.0
+        return 0, 0, 0.0
+    w = h = 0
+    dur = 0.0
+    for line in (proc.stdout or "").splitlines():
+        if "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        k, v = k.strip(), v.strip()
+        try:
+            if k == "width":
+                w = int(v)
+            elif k == "height":
+                h = int(v)
+            elif k == "duration":
+                dur = float(v)
+        except ValueError:
+            continue
+    return w, h, dur
+
+
+def _duration(path: str | Path) -> float:
+    return _probe_meta(path)[2]
 
 
 def _profiles(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -100,21 +137,7 @@ def _peaks(profile: np.ndarray, limit: int) -> list[tuple[int, float]]:
 
 
 def _size(path: str | Path) -> tuple[int, int]:
-    proc = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
-                           "-show_entries", "stream=width,height", "-of", "default=nw=1", str(path)],
-                          capture_output=True, text=True, timeout=60)
-    w = h = 0
-    for line in (proc.stdout or "").splitlines():
-        if "=" not in line:
-            continue
-        k, _, v = line.partition("=")
-        try:
-            if k.strip() == "width":
-                w = int(v.strip())
-            elif k.strip() == "height":
-                h = int(v.strip())
-        except ValueError:
-            continue
+    w, h, _ = _probe_meta(path)
     return w, h
 
 
@@ -195,16 +218,21 @@ def _overlap(a, box) -> float:
     return inter / union if union > 0 else 0.0
 
 
-def _full_frame(path: str | Path) -> np.ndarray | None:
+def _full_frame(path: str | Path, w: int = 0, h: int = 0, dur: float | None = None) -> np.ndarray | None:
     """One grey frame at full size, from the middle of the video: where the borders are measured."""
-    w, h = _size(path)
+    if not w or not h or dur is None:
+        pw, ph, pdur = _probe_meta(path)
+        w = w or pw
+        h = h or ph
+        if dur is None:
+            dur = pdur
     if not w or not h:
         return None
     try:
         raw = subprocess.run(
-            ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, _duration(path) / 2.0):.1f}", "-i", str(path),
+            ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, float(dur or 0.0) / 2.0):.1f}", "-i", str(path),
              "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
-            capture_output=True, timeout=120).stdout or b""
+            capture_output=True, timeout=120, creationflags=NO_WINDOW).stdout or b""
     except Exception:  # noqa: BLE001
         return None
     if len(raw) < w * h:
@@ -219,12 +247,13 @@ def _best(profile: np.ndarray, approx: float, span: float) -> float:
     return float(lo + seg.argmax()) if len(seg) else float(approx)
 
 
-def _snap(path: str | Path, box, w: int, h: int, span: float = 0.0):
+def _snap(path: str | Path, box, w: int, h: int, span: float = 0.0,
+          full_frame: np.ndarray | None = None, dur: float | None = None):
     """A box on the small grid, put onto the borders that are really in the picture.
 
     A border the small grid found is a pixel or two out; a box a model proposed can be a good part of the
     frame out, which is what `span` is for. A side within a hair of the frame's own edge is the edge."""
-    frame = _full_frame(path)
+    frame = full_frame if full_frame is not None else _full_frame(path, w=w, h=h, dur=dur)
     if frame is None:
         return None
     fh, fw = frame.shape
@@ -264,9 +293,11 @@ def _corner(x0, y0, x1, y1, w, h) -> str:
     return "middle"
 
 
-def _finish(path: str | Path, found: dict, w: int, h: int, still: np.ndarray) -> dict | None:
+def _finish(path: str | Path, found: dict, w: int, h: int, still: np.ndarray,
+            full_frame: np.ndarray | None = None, dur: float | None = None) -> dict | None:
     """The box in source pixels, with how sure it is that this is really a camera."""
-    snapped = _snap(path, (found["x"], found["y"], found["x1"], found["y1"]), w, h)
+    snapped = _snap(path, (found["x"], found["y"], found["x1"], found["y1"]), w, h,
+                    full_frame=full_frame, dur=dur)
     if not snapped:
         return None
     x0, y0, x1, y1 = snapped
@@ -281,21 +312,22 @@ def _finish(path: str | Path, found: dict, w: int, h: int, still: np.ndarray) ->
             "corner": _corner(x0, y0, x1, y1, w, h), "score": found.get("score", 0.0), "conf": conf}
 
 
-def _frame_jpeg(path: str | Path, width: int = 768) -> bytes:
+def _frame_jpeg(path: str | Path, width: int = 768, dur: float | None = None) -> bytes:
     """One frame of the stream, small, as a JPEG: what a model is shown."""
     try:
+        d = _duration(path) if dur is None else float(dur)
         return subprocess.run(
-            ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, _duration(path) / 2.0):.1f}", "-i", str(path),
+            ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, d / 2.0):.1f}", "-i", str(path),
              "-frames:v", "1", "-vf", f"scale={width}:-2", "-pix_fmt", "yuvj420p", "-q:v", "4",
              "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
-            capture_output=True, timeout=120).stdout or b""
+            capture_output=True, timeout=120, creationflags=NO_WINDOW).stdout or b""
     except Exception:  # noqa: BLE001
         return b""
 
 
-def _asked(path: str | Path, ask):
+def _asked(path: str | Path, ask, dur: float | None = None):
     """One frame to the model: (did it look, its box as parts of the frame or None)."""
-    jpeg = _frame_jpeg(path)
+    jpeg = _frame_jpeg(path, dur=dur)
     if not jpeg:
         return False, None
     try:
@@ -305,13 +337,16 @@ def _asked(path: str | Path, ask):
     return bool(answer.get("looked")), answer.get("box")
 
 
-def _seen(path: str | Path, box, w: int, h: int, still: np.ndarray, light: np.ndarray) -> dict | None:
+def _seen(path: str | Path, box, w: int, h: int, still: np.ndarray, light: np.ndarray,
+          full_frame: np.ndarray | None = None, dur: float | None = None) -> dict | None:
     """A box the model proposed, put onto the picture's real borders and checked like any other.
 
     A model reads a picture well but places a box roughly, and it can be wrong about the whole thing. So
     its box is only believed where the borders are really there and the picture inside really is still."""
     fx, fy, fw, fh = box
-    snapped = _snap(path, (fx * W, fy * H, (fx + fw) * W, (fy + fh) * H), w, h, span=0.12)
+    frame = full_frame if full_frame is not None else _full_frame(path, w=w, h=h, dur=dur)
+    snapped = _snap(path, (fx * W, fy * H, (fx + fw) * W, (fy + fh) * H), w, h, span=0.12,
+                    full_frame=frame, dur=dur)
     if not snapped:
         return None
     x0, y0, x1, y1 = snapped
@@ -323,46 +358,44 @@ def _seen(path: str | Path, box, w: int, h: int, still: np.ndarray, light: np.nd
     if _plausible(*small, still, light, float(np.median(still)), share=1.0) is None:
         return None
     found = {"x": small[0], "y": small[1], "x1": small[2], "y1": small[3], "score": 0.0}
-    return _finish(path, found, w, h, still)
+    return _finish(path, found, w, h, still, full_frame=frame, dur=dur)
 
 
-def detect(path: str | Path, ask=None) -> dict | None:
+def detect(path: str | Path, ask=None, meta: dict | None = None) -> dict | None:
     """The facecam's box in the source, in source pixels, or None.
 
-    The box is given as x, y, width, height, with the confidence in "score" and
-    how sure we are that it is a camera in "conf".
-
-    `ask` is shown one frame of the stream and says where the webcam is (brain.look_for_facecam). Its
-    answer is measured again on the picture before it is believed, so a model that is wrong costs the
-    search an idea, not a broken clip. Without `ask` nothing outside the file is looked at, which is how
-    the tests run and how a job with no AI set still works."""
-    frames = _frames(path)
-    if len(frames) < 4:
-        return None
-    w, h = _size(path)
+    Accepts optional `meta` ({width, height, duration}) to avoid redundant ffprobe calls."""
+    if isinstance(meta, dict) and meta.get("width") and meta.get("height"):
+        w, h, dur = int(meta["width"]), int(meta["height"]), float(meta.get("duration") or 0.0)
+    else:
+        w, h, dur = _probe_meta(path)
     if not w or not h:
+        return None
+    frames = _frames(path, dur=dur)
+    if len(frames) < 4:
         return None
     still = _stillness(frames)
     light = frames.astype(np.float32).mean(axis=0)
     looked, hinted = (False, None)
     if ask is not None:
-        looked, hinted = _asked(path, ask)
+        looked, hinted = _asked(path, ask, dur=dur)
         if looked and not hinted:
             return None                    # it looked, and there is no webcam on this stream
     vx, hy = _profiles(frames)
     vpeaks, hpeaks = _peaks(vx, 40), _peaks(hy, 40)
     found = _local(vpeaks, hpeaks, still, light) if (vpeaks and hpeaks) else []
+    full_frame = None
     if looked and hinted:
-        # The model is better than any measurement at saying "that is a person", and worse at saying
-        # exactly where the lines are. So it picks which of the measured boxes it is, and only if it
-        # matches none of them is its own box measured and used. Never fall back to an unrelated box
-        # (like a QR code in the opposite corner) when the model pointed somewhere else.
         match = max(found, key=lambda c: _overlap(c, hinted)) if found else None
         if match and _overlap(match, hinted) >= MATCH:
-            return _finish(path, match, w, h, still)
-        seen = _seen(path, hinted, w, h, still, light)
+            full_frame = _full_frame(path, w=w, h=h, dur=dur)
+            return _finish(path, match, w, h, still, full_frame=full_frame, dur=dur)
+        full_frame = _full_frame(path, w=w, h=h, dur=dur)
+        seen = _seen(path, hinted, w, h, still, light, full_frame=full_frame, dur=dur)
         if seen:
             return seen
     if not found:
         return None
-    return _finish(path, found[0], w, h, still)
+    if full_frame is None:
+        full_frame = _full_frame(path, w=w, h=h, dur=dur)
+    return _finish(path, found[0], w, h, still, full_frame=full_frame, dur=dur)

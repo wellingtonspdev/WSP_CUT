@@ -11,7 +11,7 @@ import time
 import urllib.request
 from urllib.parse import urlparse
 
-from . import creators, ctx
+from . import creators, ctx, media, net
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
       "Accept-Language": "en-US,en;q=0.9"}
@@ -20,7 +20,7 @@ MAX_PIC = 600_000
 
 from concurrent.futures import ThreadPoolExecutor
 
-_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="profiles")   # lookups never pile up as thousands of threads
+_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="profiles")    # bounded worker pool for channel lookups
 _live: dict = {}          # channel link -> (when, result): everyone watching the same channel shares one check
 _live_locks: dict = {}
 LIVE_SHARED_FOR = 75      # seconds a live check is reused for every user
@@ -33,9 +33,14 @@ _lock = threading.Lock()
 
 
 def _get(url: str, accept: str = "text/html", limit: int = 3_000_000):
-    req = urllib.request.Request(url, headers={**UA, "Accept": accept})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return r.headers.get("Content-Type") or "", r.read(limit)
+    try:
+        r = net.get(url, headers={**UA, "Accept": accept}, timeout=10)
+        r.raise_for_status()
+        return r.headers.get("content-type") or "", r.content[:limit]
+    except Exception:
+        req = urllib.request.Request(url, headers={**UA, "Accept": accept})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.headers.get("Content-Type") or "", r.read(limit)
 
 
 def _meta(html: str, prop: str):
@@ -191,7 +196,8 @@ def _ydl_info(url: str) -> dict:
     import yt_dlp
     from .live import _Quiet
     with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True,
-                           "logger": _Quiet(), "socket_timeout": 10}) as y:
+                           "logger": _Quiet(), "socket_timeout": 10,
+                           "allowed_extractors": media._allowed_extractors()}) as y:
         return y.extract_info(url, download=False) or {}
 
 
@@ -221,7 +227,7 @@ def live_now(platform: str, url: str) -> dict:
         return {"live": True, "viewers": ls.get("viewer_count"), "title": ls.get("session_title") or "", "started": started, "embed": slug}
     if platform == "YouTube":
         base = re.sub(r"/(live|videos|streams|featured)$", "", url)
-        _, raw = _get(base + "/live")
+        _, raw = _get(base + "/live", limit=900_000)
         html = raw.decode("utf-8", "replace")
         if '"isLiveNow":true' not in html:
             return off

@@ -1,5 +1,6 @@
 """Brazilian Portuguese local TTS factories, singleton Kokoro engine, and spoken-text normalizer."""
 import asyncio
+import gc
 import re
 import threading
 from collections.abc import AsyncGenerator
@@ -72,12 +73,25 @@ def _get_kokoro_singleton():
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = config.TTS_THREADS
         opts.inter_op_num_threads = 1
+        opts.enable_cpu_mem_arena = False
+        opts.enable_mem_pattern = False
         session = ort.InferenceSession(str(model_file), sess_options=opts, providers=["CPUExecutionProvider"])
         _kokoro_singleton = Kokoro.from_session(session, str(voices_file))
         logger.info(
-            f"Kokoro TTS singleton loaded ({config.TTS_THREADS} CPU threads) from {config.KOKORO_DIR}"
+            f"Kokoro TTS singleton loaded ({config.TTS_THREADS} CPU threads, low-mem arena) from {config.KOKORO_DIR}"
         )
         return _kokoro_singleton
+
+
+def unload_tts() -> bool:
+    """Release the loaded Kokoro ONNX engine from RAM when idle."""
+    global _kokoro_singleton
+    with _kokoro_lock:
+        if _kokoro_singleton is None:
+            return False
+        _kokoro_singleton = None
+    gc.collect()
+    return True
 
 
 class SingletonKokoroTTSService(TTSService):

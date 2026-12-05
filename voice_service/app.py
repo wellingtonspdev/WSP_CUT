@@ -1,6 +1,9 @@
 """Standalone FastAPI + Pipecat ASGI server for real-time voice sessions."""
+import asyncio
 import hmac
+import os
 import threading
+import time
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -11,9 +14,9 @@ from . import config
 from .llm_openrouter import ModelCircuitBreaker
 from .metrics import metrics, redact_secret
 from .pipeline import run_voice_session
-from .stt_parakeet import warmup_stt
+from .stt_parakeet import unload_stt
 from .tools_read import CoreGatewayClient
-from .tts_ptbr import warmup_tts
+from .tts_ptbr import unload_tts
 
 logger.configure(patcher=lambda rec: rec.__setitem__("message", redact_secret(rec["message"])))
 
@@ -21,18 +24,39 @@ _gateway: CoreGatewayClient | None = None
 _breaker = ModelCircuitBreaker()
 _active_lock = threading.Lock()
 _active_count = 0
+_last_activity = 0.0
+_IDLE_UNLOAD_SEC = max(30, int(os.environ.get("VOICE_IDLE_UNLOAD_SEC", "300")))
+
+
+async def _idle_reaper():
+    while True:
+        await asyncio.sleep(30.0)
+        with _active_lock:
+            busy = _active_count > 0
+            last = _last_activity
+        if not busy and last > 0 and (time.time() - last) >= _IDLE_UNLOAD_SEC:
+            freed_stt = await asyncio.to_thread(unload_stt)
+            freed_tts = await asyncio.to_thread(unload_tts)
+            if freed_stt or freed_tts:
+                logger.info("Idle voice models unloaded from RAM.")
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     global _gateway
     _gateway = CoreGatewayClient()
-    warmup_stt()
-    warmup_tts()
-    logger.info(f"Pipecat voice-service ready on {config.HOST}:{config.PORT} (stt={config.STT_ENGINE}, tts={config.TTS_ENGINE})")
+    reaper = asyncio.create_task(_idle_reaper())
+    logger.info(f"Pipecat voice-service ready (lazy models) on {config.HOST}:{config.PORT} (stt={config.STT_ENGINE}, tts={config.TTS_ENGINE})")
     try:
         yield
     finally:
+        reaper.cancel()
+        try:
+            await reaper
+        except asyncio.CancelledError:
+            pass
+        unload_stt()
+        unload_tts()
         if _gateway is not None:
             await _gateway.aclose()
             _gateway = None
@@ -89,8 +113,10 @@ async def voice_ws(websocket: WebSocket):
         except Exception:
             pass
     finally:
+        global _last_activity
         with _active_lock:
             _active_count = max(0, _active_count - 1)
+            _last_activity = time.time()
 
 
 def main():

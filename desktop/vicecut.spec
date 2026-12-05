@@ -37,6 +37,7 @@ hiddenimports = [
     "python_multipart",
     "websockets",
     "httpx",
+    "orjson",
     "anyio._backends._asyncio",
 ]
 hiddenimports += collect_submodules("studio")

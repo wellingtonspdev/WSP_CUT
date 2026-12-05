@@ -110,7 +110,8 @@ def main() -> int:
                 ("Pipecat voice M6 confirmations, write authorization, rate limits and LGPD audit", ["tests/test_voice_security.py", BASE]),
                 ("posting calendar, runway forecast, pacing simulator and hype mode", ["tests/test_calendar.py", BASE]),
                 ("ViceCut desktop packaging, setup wizard and Windows autostart", ["tests/test_desktop.py"]),
-                ("narrative cohesion, Editor Pass, Long-First derivation and overlap dedupe", ["tests/test_cohesion.py"])]
+                ("narrative cohesion, Editor Pass, Long-First derivation and overlap dedupe", ["tests/test_cohesion.py"]),
+                ("resource optimization, perf profiles, delta sync, tunnel leases and ONNX config", ["tests/test_resource_opt.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")

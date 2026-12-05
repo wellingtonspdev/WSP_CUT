@@ -1,8 +1,10 @@
 """Local CPU speech-to-text services (Parakeet v3 via sherpa-onnx, with Faster-Whisper fallback)."""
 import asyncio
+import gc
 import os
 import threading
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 import numpy as np
 from loguru import logger
@@ -22,8 +24,20 @@ _rec_lock = threading.Lock()
 _recognizer = None
 
 
+def _onnx_cpu_config(model_dir: Path) -> Path:
+    cfg = model_dir.parent / "onnx_cpu.config"
+    want = "EnableCpuMemArena=0\nEnableMemPattern=0\n"
+    try:
+        if not cfg.is_file() or cfg.read_text(encoding="utf-8") != want:
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            cfg.write_text(want, encoding="utf-8")
+    except OSError:
+        pass
+    return cfg
+
+
 def _get_parakeet_recognizer():
-    """Load the Parakeet TDT 0.6B v3 int8 recognizer once per process."""
+    """Load the Parakeet TDT 0.6B v3 int8 recognizer once per process (with ONNX arena disabled)."""
     global _recognizer
     if _recognizer is not None:
         return _recognizer
@@ -35,8 +49,8 @@ def _get_parakeet_recognizer():
         d = config.ASR_MODEL_DIR
         if not d.is_dir():
             raise FileNotFoundError(f"Modelo ASR Parakeet não encontrado em {d}")
-        threads = min(4, max(2, (os.cpu_count() or 4) // 2))
-        rec = sherpa_onnx.OfflineRecognizer.from_transducer(
+        threads = min(4, max(2, (os.cpu_count() or 4) // 4))
+        common = dict(
             encoder=str(d / "encoder.int8.onnx"),
             decoder=str(d / "decoder.int8.onnx"),
             joiner=str(d / "joiner.int8.onnx"),
@@ -46,15 +60,30 @@ def _get_parakeet_recognizer():
             feature_dim=80,
             decoding_method="greedy_search",
             model_type="nemo_transducer",
-            provider="cpu",
         )
+        cfg_file = _onnx_cpu_config(d)
+        try:
+            rec = sherpa_onnx.OfflineRecognizer.from_transducer(**common, provider=f"cpu:{cfg_file}")
+        except Exception:
+            rec = sherpa_onnx.OfflineRecognizer.from_transducer(**common, provider="cpu")
         _recognizer = rec
-        logger.info(f"Parakeet STT loaded ({threads} threads CPU) from {d}")
+        logger.info(f"Parakeet STT loaded ({threads} threads CPU, low-mem arena) from {d}")
         return rec
 
 
+def unload_stt() -> bool:
+    """Release the loaded Parakeet recognizer from RAM when idle."""
+    global _recognizer
+    with _rec_lock:
+        if _recognizer is None:
+            return False
+        _recognizer = None
+    gc.collect()
+    return True
+
+
 def warmup_stt():
-    """Preload the configured STT model during server startup."""
+    """Optional explicit warmup (not called automatically at boot)."""
     if config.STT_ENGINE == "parakeet":
         _get_parakeet_recognizer()
 

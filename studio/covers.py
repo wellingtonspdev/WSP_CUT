@@ -26,6 +26,17 @@ def _global_cover_path(wide: bool = False) -> Path:
     return config.user_dir(ctx.uid()) / name
 
 
+from functools import lru_cache
+import hashlib
+
+
+def cover_signature(title: str, layout: str = "", part_label: str = "") -> str:
+    """Short deterministic signature so already-rendered covers and first-frames are not rebuilt on upload."""
+    norm = f"{str(title or '').strip()}|{str(layout or '').strip().lower()}|{str(part_label or '').strip().upper()}"
+    return hashlib.sha1(norm.encode("utf-8")).hexdigest()[:12]
+
+
+@lru_cache(maxsize=64)
 def _load_font(size: int, kind: str = "anton"):
     order = ("Anton-Regular.ttf", "ArchivoBlack-Regular.ttf", "Poppins-ExtraBold.ttf") if kind == "anton" else (
         "Poppins-ExtraBold.ttf", "Anton-Regular.ttf"
@@ -39,6 +50,12 @@ def _load_font(size: int, kind: str = "anton"):
                 except OSError:
                     continue
     return ImageFont.load_default()
+
+
+@lru_cache(maxsize=4)
+def _cached_hud_template(path_str: str) -> Image.Image:
+    with Image.open(path_str) as template:
+        return template.convert("RGB")
 
 
 def _save_cover_pair(im: Image.Image, dest: Path, dest_wide: Path):
@@ -299,19 +316,18 @@ def _compose_ai_poster(spec: dict, avatar_path: Path | None, creator_name: str) 
     c1 = _hex_rgb(spec.get("accent"), (255, 46, 147))
     c2 = _hex_rgb(spec.get("accent2"), (54, 226, 208))
 
-    canvas = Image.new("RGB", (COVER_W, COVER_H), (10, 7, 22))
-    px = canvas.load()
-    # Smooth diagonal ambient gradient
-    for y in range(0, COVER_H, 4):
-        ty = y / COVER_H
-        r = int(12 + c1[0] * 0.24 * (1 - ty) + c2[0] * 0.14 * ty)
-        g = int(8 + c1[1] * 0.16 * (1 - ty) + c2[1] * 0.18 * ty)
-        b = int(26 + c1[2] * 0.28 * (1 - ty) + c2[2] * 0.24 * ty)
-        row_col = (min(255, r), min(255, g), min(255, b))
-        for dy in range(min(4, COVER_H - y)):
-            for x in range(0, COVER_W, 8):
-                for dx in range(min(8, COVER_W - x)):
-                    px[x + dx, y + dy] = row_col
+    # Smooth vertical ambient gradient built as a 1x480 strip and scaled in C (replaces 2M-pixel Python loop)
+    strip_h = COVER_H // 4
+    strip = Image.new("RGB", (1, strip_h))
+    strip.putdata([
+        (
+            min(255, int(12 + c1[0] * 0.24 * (1 - i / strip_h) + c2[0] * 0.14 * (i / strip_h))),
+            min(255, int(8 + c1[1] * 0.16 * (1 - i / strip_h) + c2[1] * 0.18 * (i / strip_h))),
+            min(255, int(26 + c1[2] * 0.28 * (1 - i / strip_h) + c2[2] * 0.24 * (i / strip_h))),
+        )
+        for i in range(strip_h)
+    ])
+    canvas = strip.resize((COVER_W, COVER_H), Image.Resampling.BILINEAR)
 
     # Optional creator avatar ambient backdrop + center medallion
     av_img = None
@@ -482,8 +498,17 @@ def ensure_long_clip_cover(job: dict, clip: dict, mp4_path: Path, title: str = "
         return None
     jdir = Path(job["dir"]) / "clips" if (job and job.get("dir")) else mp4.parent
     jdir.mkdir(parents=True, exist_ok=True)
-    fname = Path(str(clip.get("file") or mp4.name)).stem + "_l2.jpg"
+    stem = Path(str(clip.get("file") or mp4.name)).stem
+    fname = stem + "_l2.jpg"
     out_jpg = jdir / fname
+    eff_title = title or clip.get("title") or clip.get("hook") or "GTA VI"
+    want_sig = cover_signature(eff_title, "long")
+    if isinstance(clip, dict) and clip.get("long_cover_sig") == want_sig:
+        if out_jpg.is_file():
+            return out_jpg
+        rendered_jpg = jdir / (stem + ".jpg")
+        if rendered_jpg.is_file():
+            return rendered_jpg
 
     dur = max(10.0, float(clip.get("end", 600)) - float(clip.get("start", 0)))
     peak_t = clip.get("peak_t")
@@ -498,12 +523,16 @@ def ensure_long_clip_cover(job: dict, clip: dict, mp4_path: Path, title: str = "
             mp4,
             out_jpg,
             peak_t=ss,
-            text=title or clip.get("title") or clip.get("hook") or "GTA VI",
+            text=eff_title,
             facecam=clip.get("face"),
             mode="local",
             collage=True,
         )
-        return out_jpg if out_jpg.is_file() else None
+        if out_jpg.is_file():
+            if isinstance(clip, dict):
+                clip["long_cover_sig"] = want_sig
+            return out_jpg
+        return None
     except Exception:  # noqa: BLE001
         return out_jpg if out_jpg.is_file() else None
 
@@ -660,14 +689,28 @@ def _draw_short_hook(cover: Image.Image, title: str) -> None:
     width = x1 - x0 - 44
     height = y1 - y0 - 26
 
-    for size in range(112, 0, -2):
-        font = _load_font(size, "anton")
-        stroke = max(1, round(size / 20))
+    lo_s, hi_s = 12, 112
+    best = (12, _load_font(12, "anton"), 1, [], [0], [0])
+    while lo_s <= hi_s:
+        mid = ((lo_s + hi_s) // 2) & ~1
+        mid = max(12, mid)
+        f_try = _load_font(mid, "anton")
+        st_try = max(1, round(mid / 20))
+        b_try = [draw.textbbox((0, 0), line, font=f_try, stroke_width=st_try) for line in lines]
+        w_try = [right - left for left, _, right, _ in b_try]
+        h_try = [bottom - top for _, top, _, bottom in b_try]
+        if max(w_try) <= width and sum(h_try) + gap <= height:
+            best = (mid, f_try, st_try, b_try, w_try, h_try)
+            lo_s = mid + 2
+        else:
+            hi_s = mid - 2
+    _, font, stroke, boxes, widths, heights = best
+    if not boxes:
+        font = _load_font(12, "anton")
+        stroke = 1
         boxes = [draw.textbbox((0, 0), line, font=font, stroke_width=stroke) for line in lines]
         widths = [right - left for left, _, right, _ in boxes]
         heights = [bottom - top for _, top, _, bottom in boxes]
-        if max(widths) <= width and sum(heights) + gap <= height:
-            break
 
     y = y0 + (y1 - y0 - sum(heights) - gap) // 2
     for line, bounds, w, h, color in zip(lines, boxes, widths, heights, ("#FFFFFF", "#FFE600")):
@@ -732,8 +775,7 @@ def compose_short_cover(
     """Compose the 1080x1920 Concept C cover with a fixed HUD, gameplay, optional series badge and two-line hook."""
     tpl = hud_template_path()
     if tpl is not None:
-        with Image.open(tpl) as template:
-            comp = template.convert("RGB")
+        comp = _cached_hud_template(str(tpl)).copy()
     else:
         comp = _compose_ai_poster({"badge": "GTA VI", "headline": "", "subline": "VICELOOP · GTA VI"}, None, "VICELOOP")
 
@@ -808,6 +850,16 @@ def ensure_short_clip_cover(job: dict, clip: dict, mp4_path: Path, title: str = 
     base_stem = re.sub(r"_ccff$", "", Path(str(clip.get("file") or mp4.name)).stem)
     fname = base_stem + ".jpg"
     out_jpg = jdir / fname
+    eff_title = title or clip.get("title") or clip.get("hook") or "Clip"
+    eff_layout = str(clip.get("layout") or "split_top")
+    part_label = _extract_part_label(
+        eff_title,
+        clip.get("part_index"),
+        clip.get("series_total"),
+    )
+    want_sig = cover_signature(eff_title, eff_layout, part_label)
+    if out_jpg.is_file() and isinstance(clip, dict) and clip.get("cover_sig") == want_sig:
+        return out_jpg
 
     dur = max(1.0, float(clip.get("end", 30)) - float(clip.get("start", 0)))
     peak_t = clip.get("peak_t")
@@ -826,37 +878,45 @@ def ensure_short_clip_cover(job: dict, clip: dict, mp4_path: Path, title: str = 
             compose_short_cover(
                 frame_path=tmp_frame if tmp_frame.is_file() else None,
                 out_jpg=out_jpg,
-                title=title or clip.get("title") or clip.get("hook") or "Clip",
-                layout=str(clip.get("layout") or "split_top"),
+                title=eff_title,
+                layout=eff_layout,
                 split_ratio=clip.get("split_ratio", 45),
-                part_label=_extract_part_label(
-                    title or clip.get("title") or "",
-                    clip.get("part_index"),
-                    clip.get("series_total"),
-                ),
+                part_label=part_label,
             )
-            if out_jpg.is_file() and mp4.parent != out_jpg.parent:
-                try:
-                    import shutil
-                    shutil.copyfile(str(out_jpg), str(mp4.parent / out_jpg.name))
-                except OSError:
-                    pass
+            if out_jpg.is_file():
+                if isinstance(clip, dict):
+                    if clip.get("cover_sig") and clip.get("cover_sig") != want_sig:
+                        clip["concept_c_ff"] = False
+                    clip["cover_sig"] = want_sig
+                if mp4.parent != out_jpg.parent:
+                    try:
+                        import shutil
+                        shutil.copyfile(str(out_jpg), str(mp4.parent / out_jpg.name))
+                    except OSError:
+                        pass
         return out_jpg if out_jpg.is_file() else None
     except Exception:  # noqa: BLE001
         return out_jpg if out_jpg.is_file() else None
 
 
-def ensure_short_first_frame_mp4(mp4_path: Path, cover_jpg: Path | None, clip: dict | None = None) -> Path:
-    """Ensure the 9:16 MP4 starts with 0.12s of its Concept C cover so TikTok displays it on the profile grid."""
+def ensure_short_first_frame_mp4(mp4_path: Path, cover_jpg: Path | None, clip: dict | None = None, title: str = "") -> Path:
+    """Ensure the 9:16 MP4 starts with 0.25s of its Concept C cover so TikTok displays it on the profile grid."""
     from .media import run
 
     mp4 = Path(mp4_path)
     if not mp4.is_file() or not cover_jpg or not Path(cover_jpg).is_file():
         return mp4
-    if isinstance(clip, dict) and clip.get("concept_c_ff"):
-        return mp4
+    want_sig = ""
+    if isinstance(clip, dict):
+        eff_title = title or clip.get("title") or clip.get("hook") or ""
+        if eff_title:
+            part_label = _extract_part_label(eff_title, clip.get("part_index"), clip.get("series_total"))
+            want_sig = cover_signature(eff_title, str(clip.get("layout") or "split_top"), part_label)
+        sig_ok = (not want_sig) or (not clip.get("cover_sig")) or (clip.get("cover_sig") == want_sig)
+        if clip.get("concept_c_ff") and sig_ok:
+            return mp4
     stamped = mp4.with_name(f"{mp4.stem}_ccff.mp4")
-    if stamped.is_file() and stamped.stat().st_size > 10000:
+    if stamped.is_file() and stamped.stat().st_size > 10000 and (not want_sig or (isinstance(clip, dict) and clip.get("cover_sig") == want_sig)):
         return stamped
     fc = (
         f"[1:v]fps={config.OUT_FPS},scale={COVER_W}:{COVER_H}:force_original_aspect_ratio=increase,"
@@ -867,19 +927,24 @@ def ensure_short_first_frame_mp4(mp4_path: Path, cover_jpg: Path | None, clip: d
         "[vc][ac][vm][am]concat=n=2:v=1:a=1[v][a]"
     )
     try:
+        from . import perf
+        ff_threads = int(perf.current().get("ffmpeg_threads") or 0)
+        th_args = ["-threads", str(ff_threads)] if ff_threads > 0 else []
         run([
             "ffmpeg", "-y", "-v", "error",
             "-i", str(mp4),
             "-loop", "1", "-framerate", str(config.OUT_FPS), "-t", "0.25", "-i", str(cover_jpg),
             "-f", "lavfi", "-t", "0.25", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
             "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", *th_args,
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart",
             str(stamped),
         ])
         if stamped.is_file() and stamped.stat().st_size > 10000:
             if isinstance(clip, dict):
                 clip["concept_c_ff"] = True
+                if want_sig:
+                    clip["cover_sig"] = want_sig
             return stamped
     except Exception:  # noqa: BLE001
         stamped.unlink(missing_ok=True)

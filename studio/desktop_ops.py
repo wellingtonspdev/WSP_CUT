@@ -212,7 +212,15 @@ def diagnostic_report() -> dict:
     tail = []
     if log_file.is_file():
         try:
-            lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            size = log_file.stat().st_size
+            tail_bytes = 32 * 1024
+            with log_file.open("rb") as fh:
+                if size > tail_bytes:
+                    fh.seek(size - tail_bytes)
+                raw = fh.read()
+            lines = raw.decode("utf-8", errors="replace").splitlines()
+            if size > tail_bytes and len(lines) > 1:
+                lines = lines[1:]
             tail = [redact_text(ln)[:240] for ln in lines[-40:]]
         except OSError:
             tail = []

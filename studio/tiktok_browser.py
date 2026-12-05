@@ -156,6 +156,12 @@ def _launch_args(headless: bool = True) -> list[str]:
         "--disable-infobars",
         "--disable-background-timer-throttling",
         "--disable-renderer-backgrounding",
+        "--disable-extensions",
+        "--disable-component-update",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--no-pings",
+        "--js-flags=--max-old-space-size=512",
     ]
     if headless:
         args.insert(0, "--headless=new")

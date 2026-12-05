@@ -54,17 +54,39 @@ def bind(fn):
     return run
 
 
-# A number per user that goes up whenever something they can see changes (a job, a creator, an account).
-# The page sends back the number it last saw; if it is the same, the server answers "nothing new" without
-# touching the disk or building anything. With many people online this is what keeps the page checks cheap.
+# Per-user total and per-section counters that go up whenever something they can see changes.
+# Clients sending only ?v= get full backward-compatible payloads; clients sending section versions
+# (?jv=&lv=&cv=&pv=&sv=) receive only the sections that actually changed.
+SECTIONS = ("jobs", "live", "creators", "posts", "settings", "perf")
 _ver = collections.defaultdict(int)
+_sec_ver: dict[str, dict[str, int]] = {}
 
 
-def bump(u=None):
+def _sec_map(u: str) -> dict[str, int]:
+    m = _sec_ver.get(u)
+    if m is None:
+        m = {s: 0 for s in SECTIONS}
+        _sec_ver[u] = m
+    return m
+
+
+def bump(u=None, section: str = "all"):
     u = u or _uid.get()
-    if u:
-        _ver[u] += 1
+    if not u:
+        return
+    _ver[u] += 1
+    m = _sec_map(u)
+    if section in m:
+        m[section] += 1
+    else:
+        for s in SECTIONS:
+            m[s] += 1
 
 
 def version(u=None) -> int:
     return _ver[u or uid()]
+
+
+def versions(u=None) -> dict[str, int]:
+    user_id = u or uid()
+    return {"v": _ver[user_id], **_sec_map(user_id)}

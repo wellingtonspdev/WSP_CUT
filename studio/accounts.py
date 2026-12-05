@@ -728,46 +728,49 @@ def instagram_upload(acc, path: Path, caption: str, job_id: str = "", clip_name:
     uid = acc["user_id"]
 
     use_public_url = bool(config.PUBLIC_URL.startswith("https://") and job_id)
+    ig_lease = ""
     if job_id:
         from . import remote
-        saved_tunnel = remote._read_saved_tunnel()
-        if use_public_url and ".trycloudflare.com" in config.PUBLIC_URL.lower():
-            if not remote.tunnel_alive(config.PUBLIC_URL):
+        is_permanent_https = config.PUBLIC_URL.startswith("https://") and ".trycloudflare.com" not in config.PUBLIC_URL.lower()
+        if not is_permanent_https and (use_public_url or remote._find_cloudflared()):
+            lease_key = f"ig:{job_id}:{clip_name or path.name}"
+            if use_public_url and remote.tunnel_alive(config.PUBLIC_URL):
+                pass
+            else:
                 try:
-                    new_url = remote.ensure_live_tunnel(timeout_sec=15.0)
+                    new_url = remote.acquire_tunnel(lease_key, timeout_sec=15.0)
+                    ig_lease = lease_key
                     use_public_url = bool(new_url.startswith("https://") and remote.tunnel_alive(new_url))
                 except Exception:  # noqa: BLE001
                     use_public_url = False
-        elif not use_public_url and saved_tunnel and remote._find_cloudflared():
-            try:
-                if remote.tunnel_alive(saved_tunnel):
-                    remote._persist_public_url(saved_tunnel)
-                    use_public_url = True
-                else:
-                    new_url = remote.ensure_live_tunnel(timeout_sec=15.0)
-                    use_public_url = bool(new_url.startswith("https://") and remote.tunnel_alive(new_url))
-            except Exception:  # noqa: BLE001
-                use_public_url = False
 
     box_id = ""
-    if use_public_url:
-        media_form = {"media_type": "REELS", "video_url": clip_link(job_id, clip_name or path.name),
-                      "caption": caption[:2200], "share_to_feed": "true"}
-        if cover_name and (path.parent / cover_name).is_file():
-            media_form["cover_url"] = clip_link(job_id, cover_name)
-        try:
-            box = _check(httpx.post(f"{base}/{uid}/media", data=media_form,
-                                    headers=auth, timeout=60), "Starting the Instagram post").json()
-            _poll_ig_container(base, box["id"], auth)
-            box_id = box["id"]
-        except RuntimeError as e:
-            err_l = str(e).lower()
-            if not path.is_file() or not any(k in err_l for k in ("2207077", "2207003", "2207052", "error code 0", "took too long")):
-                raise
-            # Meta could not fetch video_url (e.g. Cloudflare edge/DNS hiccup): retry via direct resumable upload
+    try:
+        if use_public_url:
+            media_form = {"media_type": "REELS", "video_url": clip_link(job_id, clip_name or path.name),
+                          "caption": caption[:2200], "share_to_feed": "true"}
+            if cover_name and (path.parent / cover_name).is_file():
+                media_form["cover_url"] = clip_link(job_id, cover_name)
+            try:
+                box = _check(httpx.post(f"{base}/{uid}/media", data=media_form,
+                                        headers=auth, timeout=60), "Starting the Instagram post").json()
+                _poll_ig_container(base, box["id"], auth)
+                box_id = box["id"]
+            except RuntimeError as e:
+                err_l = str(e).lower()
+                if not path.is_file() or not any(k in err_l for k in ("2207077", "2207003", "2207052", "error code 0", "took too long")):
+                    raise
+                # Meta could not fetch video_url (e.g. Cloudflare edge/DNS hiccup): retry via direct resumable upload
+                box_id = _ig_resumable_container(base, uid, token, auth, path, caption)
+        else:
             box_id = _ig_resumable_container(base, uid, token, auth, path, caption)
-    else:
-        box_id = _ig_resumable_container(base, uid, token, auth, path, caption)
+    finally:
+        if ig_lease:
+            from . import remote
+            try:
+                remote.release_tunnel(ig_lease)
+            except Exception:  # noqa: BLE001
+                pass
 
     pub = _check(httpx.post(f"{base}/{uid}/media_publish", data={"creation_id": box_id}, headers=auth, timeout=60),
                  "Publishing on Instagram").json()

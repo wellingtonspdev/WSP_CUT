@@ -266,7 +266,12 @@ def main() -> int:
     def _shutdown():
         logger.info("Shutting down ViceCut...")
         try:
-            remote._stop_stale_cloudflared()
+            remote.stop_tunnel()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from studio import voice_gateway
+            voice_gateway.stop_voice_service()
         except Exception:  # noqa: BLE001
             pass
         uv_server.should_exit = True

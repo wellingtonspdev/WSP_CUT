@@ -7,12 +7,12 @@ from pathlib import Path
 
 import json
 
-from . import accounts, alerts, config, creators, ctx, jobs, live
+from . import accounts, alerts, config, creators, ctx, jobs, jsonx, live
 
 _lock = threading.RLock()
 _FILE = config.DATA_DIR / "posts.json"
 try:
-    _posts: list = json.loads(_FILE.read_text(encoding="utf-8")) if _FILE.exists() else []
+    _posts: list = jsonx.loads(_FILE.read_bytes()) if _FILE.exists() else []
 except ValueError:
     _posts = []
 
@@ -22,20 +22,36 @@ def _mine() -> list:
     return [p for p in _posts if p.get("user") == u]
 OPEN = ("scheduled", "posting")
 
+_open_clips: set[tuple[str, str, str]] = set()
+_open_index_len = -1
+
+
+def _rebuild_open_index():
+    global _open_index_len
+    with _lock:
+        _open_clips.clear()
+        for p in _posts:
+            if p.get("status") in OPEN:
+                _open_clips.add((str(p.get("user") or ""), str(p.get("job") or ""), str(p.get("clip") or "")))
+        _open_index_len = len(_posts)
+
+
+_rebuild_open_index()
+
 
 def has_open_posts(jid: str, cid: str) -> bool:
     u = ctx.uid()
     with _lock:
-        return any(
-            p.get("user") == u and p.get("job") == jid and p.get("clip") == cid and p.get("status") in OPEN
-            for p in _posts
-        )
+        if len(_posts) != _open_index_len:
+            _rebuild_open_index()
+        return (str(u), str(jid), str(cid)) in _open_clips
 
 
 def _save():
     with _lock:
+        _rebuild_open_index()
         tmp = _FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(_posts, indent=1), encoding="utf-8")
+        tmp.write_text(jsonx.dumps(_posts, pretty=True), encoding="utf-8")
         tmp.replace(_FILE)
 
 
@@ -53,13 +69,16 @@ def _day(t):
     return time.strftime("%Y-%m-%d", time.localtime(t))
 
 
-def _mirror(p):
+def _mirror(p, *, save_job: bool = True):
     """Copy the post's state onto its clip so the clip card can show it."""
     job = jobs.get(p["job"])
     clip = next((c for c in job["clips"] if c["id"] == p["clip"]), None) if job else None
     if clip is not None:
         clip.setdefault("posts", {})[p["id"]] = {k: p.get(k) for k in ("account_name", "platform", "status", "url", "due_at", "error")}
-        jobs.save(job)
+        if save_job:
+            jobs.save(job)
+        return job
+    return None
 
 
 PLATFORM_CAPS = {"tiktok": 14}               # TikTok ~15/24h OpenAPI limit
@@ -445,8 +464,13 @@ def rebalance_account(account_id: str, gap_min: int = 90, cap: int = 12):
             win_times.append(t)
             used_slots.append(t)
         _save()
+    touched_jobs = {}
     for p in ordered:
-        _mirror(p)
+        j = _mirror(p, save_job=False)
+        if j is not None:
+            touched_jobs[j["id"]] = j
+    for j in touched_jobs.values():
+        jobs.save(j)
 
 
 def rebalance_platform(platform: str):
@@ -1276,7 +1300,7 @@ def _post(p):
                 if cov_def_v:
                     dyn_cov = covers.ensure_short_clip_cover(job, clip, path, title=yt_title)
                     if dyn_cov and covers.should_inject_first_frame(job.get("creator")):
-                        path = covers.ensure_short_first_frame_mp4(path, dyn_cov, clip)
+                        path = covers.ensure_short_first_frame_mp4(path, dyn_cov, clip, title=yt_title)
                 thumb_path = None
             else:
                 dyn_long_cov = covers.ensure_long_clip_cover(job, clip, path, title=yt_title) if cov_def else None
@@ -1296,7 +1320,7 @@ def _post(p):
             if dyn_cov and dyn_cov.is_file():
                 cov_name = dyn_cov.name
                 if covers.should_inject_first_frame(job.get("creator")):
-                    path = covers.ensure_short_first_frame_mp4(path, dyn_cov, clip)
+                    path = covers.ensure_short_first_frame_mp4(path, dyn_cov, clip, title=ig_title)
                     if job and job.get("dir") and path.parent != (Path(job["dir"]) / "clips"):
                         try:
                             import shutil
@@ -1323,7 +1347,7 @@ def _post(p):
             if is_short and cov_def:
                 dyn_cov = covers.ensure_short_clip_cover(job, clip, path, title=tt_title)
                 if dyn_cov and covers.should_inject_first_frame(job.get("creator")):
-                    path = covers.ensure_short_first_frame_mp4(path, dyn_cov, clip)
+                    path = covers.ensure_short_first_frame_mp4(path, dyn_cov, clip, title=tt_title)
             tt_mode = str(_plat_merged("tiktok").get("publish_mode") or "api_inbox")
             use_browser = acc.get("mode") == "browser" or tt_mode == "browser" or (
                 tt_mode == "hybrid" and tiktok_browser.status(p["user"]).get("connected")

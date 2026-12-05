@@ -8,7 +8,15 @@ import shutil
 import threading
 import time
 
-from . import config
+from . import config, perf
+
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    class _MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+            (n, ctypes.c_ulonglong) for n in ("total", "avail", "tpf", "apf", "tv", "av", "aev")]
 
 BUSY_CPU = float(config.env("PEAKCUT_BUSY_CPU", "82"))          # percent: above this, no extra videos are started
 MIN_FREE_RAM_GB = float(config.env("PEAKCUT_MIN_FREE_RAM_GB", "1.5"))
@@ -23,13 +31,11 @@ _lock = threading.Lock()
 def _cpu_times():
     """(busy, total) processor time so far, in any unit."""
     if os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
         idle, kernel, user = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
         ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user))
-        n = lambda f: (f.dwHighDateTime << 32) | f.dwLowDateTime          # noqa: E731
-        total = n(kernel) + n(user)                                        # kernel time includes idle time
-        return total - n(idle), total
+        total = ((kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) + ((user.dwHighDateTime << 32) | user.dwLowDateTime)
+        idle_t = (idle.dwHighDateTime << 32) | idle.dwLowDateTime
+        return total - idle_t, total
     with open("/proc/stat", encoding="ascii") as f:
         v = [int(x) for x in f.readline().split()[1:9]]
     return sum(v) - v[3] - v[4], sum(v)                                    # everything except idle and waiting on disk
@@ -37,13 +43,8 @@ def _cpu_times():
 
 def _ram_free_gb() -> float:
     if os.name == "nt":
-        import ctypes
-
-        class M(ctypes.Structure):
-            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
-                (n, ctypes.c_ulonglong) for n in ("total", "avail", "tpf", "apf", "tv", "av", "aev")]
-        m = M()
-        m.dwLength = ctypes.sizeof(M)
+        m = _MEMORYSTATUSEX()
+        m.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
         ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
         return m.avail / 1e9
     with open("/proc/meminfo", encoding="ascii") as f:
@@ -53,13 +54,30 @@ def _ram_free_gb() -> float:
     return 99.0
 
 
+def _has_active_work() -> bool:
+    if _state["cpu"] > 20.0:
+        return True
+    try:
+        from . import jobs, live
+        if jobs._q.running > 0 or jobs._q.turn or jobs._q.quick:
+            return True
+        if getattr(live, "_active", None):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
 def _watch():
     try:
         last = _cpu_times()
     except Exception:  # noqa: BLE001 - a system whose processor we cannot measure (a Mac): leave that out, keep the rest
         last = None
+    first = True
     while True:
-        time.sleep(1)
+        sleep_s = 1.0 if (first or _has_active_work()) else float(perf.current().get("load_idle_poll_sec", 4.0))
+        first = False
+        time.sleep(sleep_s)
         if last is not None:
             try:
                 now = _cpu_times()

@@ -1,13 +1,17 @@
 """Turns a time range into a vertical clip: 9:16 layout, bouncy word captions, hook title, cover."""
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import unicodedata
 from pathlib import Path
 
-from . import config, roman, thumbs
+from . import config, perf, roman, thumbs
 from .media import NO_WINDOW, run
+
+_BELOW_NORMAL = 0x00004000 if os.name == "nt" else 0
 
 W, H = config.OUT_W, config.OUT_H
 
@@ -318,9 +322,9 @@ def _filter(layout, fg_h, facecam=None, split_ratio: int = 45, src_w: int = 0, s
             stack = "[cam][game]vstack=inputs=2" if layout == "split_top" else "[game][cam]vstack=inputs=2"
             return (
                 f"[0:v]fps={config.OUT_FPS},split=2[base][fc];"
-                f"[fc]crop={fw}:{fh}:{fx}:{fy},scale={W}:{cam_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"[fc]crop={fw}:{fh}:{fx}:{fy},scale={W}:{cam_h}:force_original_aspect_ratio=increase:flags=bicubic,"
                 f"crop={W}:{cam_h}:(iw-ow)/2:floor((ih-oh)*0.32),unsharp=5:5:0.45:5:5:0.0,setsar=1[cam];"
-                f"[base]scale={W}:{game_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"[base]scale={W}:{game_h}:force_original_aspect_ratio=increase:flags=bicubic,"
                 f"crop={W}:{game_h}:{gx}:(ih-oh)/2,setsar=1[game];"
                 f"{stack},setsar=1[v0];"
             )
@@ -351,28 +355,108 @@ def _hook_y(layout, hook_y, facecam=None):
     return hook_y
 
 
-_qsv_ok = None
+_hw_lock = threading.Lock()
+_hw_probed: str | None = None
+_hw_disabled: set[str] = set()
 RENDER_SECONDS = 600      # one clip's video encode; far beyond normal, so a frozen encoder is stopped, not waited on
+
+_HW_CANDIDATES = (
+    ("h264_qsv", ["nv12", "-c:v", "h264_qsv", "-global_quality", "23", "-preset", "fast"]),
+    ("h264_nvenc", ["yuv420p", "-c:v", "h264_nvenc", "-cq", "23", "-preset", "p4"]),
+    ("h264_amf", ["yuv420p", "-c:v", "h264_amf", "-quality", "balanced", "-qp_i", "22", "-qp_p", "23"]),
+    ("h264_mf", ["nv12", "-c:v", "h264_mf", "-rate_control", "quality", "-quality", "75"]),
+)
+
+
+def hw_encoder() -> str:
+    """Probe available hardware H.264 encoders once and cache the first working one (or 'libx264')."""
+    global _hw_probed
+    if _hw_probed is not None:
+        return _hw_probed
+    with _hw_lock:
+        if _hw_probed is not None:
+            return _hw_probed
+        if not perf.current().get("hw_encode", True):
+            _hw_probed = "libx264"
+            return _hw_probed
+        for name, enc_args in _HW_CANDIDATES:
+            if name in _hw_disabled:
+                continue
+            try:
+                cmd = [
+                    "ffmpeg", "-y", "-v", "error",
+                    "-f", "lavfi", "-i", "color=c=black:s=160x90:d=0.1:r=24",
+                    "-frames:v", "2", "-pix_fmt", *enc_args, "-f", "null", "-",
+                ]
+                p = subprocess.run(cmd, capture_output=True, timeout=10, creationflags=NO_WINDOW)
+                if p.returncode == 0:
+                    _hw_probed = name
+                    return _hw_probed
+            except Exception:  # noqa: BLE001
+                continue
+        _hw_probed = "libx264"
+        return _hw_probed
 
 
 def _encode_cmd(work: Path, base: list, out_file: str, enc_timeout: int):
-    global _qsv_ok
+    global _hw_probed
+    eff = perf.current()
+    flags = NO_WINDOW | (_BELOW_NORMAL if eff.get("ffmpeg_low_priority", True) else 0)
     encoders = []
-    if _qsv_ok is not False:
-        encoders.append(("qsv", ["nv12", "-c:v", "h264_qsv", "-global_quality", "23", "-preset", "fast"]))
-    encoders.append(("x264", ["yuv420p", "-c:v", "libx264", "-crf", "21", "-preset", "veryfast"]))
+    if eff.get("hw_encode", True):
+        picked = hw_encoder()
+        for name, enc_args in _HW_CANDIDATES:
+            if name == picked and name not in _hw_disabled:
+                encoders.append((name, enc_args))
+                break
+    x264 = ["yuv420p", "-c:v", "libx264", "-crf", "21", "-preset", "veryfast"]
+    ff_threads = int(eff.get("ffmpeg_threads") or 0)
+    if ff_threads > 0:
+        x264.extend(["-threads", str(ff_threads)])
+    encoders.append(("libx264", x264))
     err = None
     for label, enc in encoders:
         p = subprocess.run(base + enc + [out_file], cwd=work, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=enc_timeout)
+                           encoding="utf-8", errors="replace", creationflags=flags, timeout=enc_timeout)
         if p.returncode == 0:
-            if label == "qsv":
-                _qsv_ok = True
             return
         err = p.stderr[-1200:]
-        if label == "qsv":
-            _qsv_ok = False
+        if label != "libx264":
+            _hw_disabled.add(label)
+            _hw_probed = None
     raise RuntimeError(f"Render failed: {err}")
+
+
+_short_fonts_lock = threading.Lock()
+_short_fonts_ready: Path | None = None
+
+
+def _short_fonts_dir(work: Path) -> str:
+    """Return a short, FFmpeg-safe fontsdir without copying .ttf files on every single clip."""
+    global _short_fonts_ready
+    src = config.FONTS_DIR
+    # Relative folder inside work is only needed if a shared short path cannot be safely escaped for libass
+    cand = config.TMP_DIR / "fonts_cache"
+    try:
+        cand_s = str(cand.resolve())
+        if len(cand_s) < 120 and ":" not in cand_s[2:] and "'" not in cand_s:
+            with _short_fonts_lock:
+                if _short_fonts_ready is None or not cand.is_dir():
+                    cand.mkdir(parents=True, exist_ok=True)
+                    for f in src.glob("*.ttf"):
+                        dst = cand / f.name
+                        if not dst.is_file() or dst.stat().st_size != f.stat().st_size:
+                            shutil.copyfile(f, dst)
+                    _short_fonts_ready = cand
+            # Escape Windows drive colon for libass filter syntax (e.g. D\:/PeakCut/data/tmp/fonts_cache)
+            return cand_s.replace("\\", "/").replace(":", "\\:")
+    except OSError:
+        pass
+    fdir = work / "f"
+    fdir.mkdir(exist_ok=True)
+    for f in src.glob("*.ttf"):
+        shutil.copyfile(f, fdir / f.name)
+    return "f"
 
 
 def _scaled_facecam(face, src_w: int, src_h: int, out_w: int = 1280, out_h: int = 720):
@@ -479,12 +563,14 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
         tbase.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="pk", dir=str(tbase) if tbase else None))
     try:
+        skip_frame_jpg = bool(is_16_9 or clip.get("clip_kind") == "long")
         res = _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, face=face, peak_t=clip.get("peak_t"),
                          default_cover=default_cover, cover_first_frame=bool(cover_first_frame and not is_16_9),
                          split_ratio=split_ratio, src_w=src_w, src_h=src_h,
                          cold_open=bool(clip.get("cold_open", True) and is_16_9 and not ass),
-                         title=str(clip.get("hook") or clip.get("title") or ""))
-        if is_16_9 or clip.get("clip_kind") == "long":
+                         title=str(clip.get("hook") or clip.get("title") or ""),
+                         skip_frame_jpg=skip_frame_jpg)
+        if skip_frame_jpg:
             pt = clip.get("peak_t")
             if pt is not None and start <= float(pt) <= end:
                 local_peak_t = max(0.0, min(max(0.0, (end - start) - 0.1), float(pt) - start))
@@ -492,6 +578,11 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
                 local_peak_t = min(max(3.0, (end - start) * 0.35), (end - start) / 2)
             out_w, out_h = (1920, 1080) if fg_h >= 1080 else (1280, 720)
             _thumb_for_long(out_dir, name, clip, local_peak_t, src_w, src_h, out_w=out_w, out_h=out_h)
+            try:
+                from . import covers
+                res["long_cover_sig"] = covers.cover_signature(str(clip.get("hook") or clip.get("title") or "GTA VI"), "long")
+            except Exception:  # noqa: BLE001
+                pass
         return res
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -500,14 +591,12 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
 def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layout, fg_h, ass: str,
                face=None, peak_t=None, default_cover: Path | None = None, cover_first_frame: bool = False,
                split_ratio: int = 45, src_w: int = 0, src_h: int = 0, cold_open: bool = False,
-               title: str = "") -> dict:
+               title: str = "", skip_frame_jpg: bool = False) -> dict:
     filt = _filter(layout, fg_h, face, split_ratio=split_ratio, src_w=src_w, src_h=src_h)
     if ass:
         (work / f"{name}.ass").write_text(ass, encoding="utf-8")
-        (work / "f").mkdir()
-        for f in config.FONTS_DIR.glob("*.ttf"):
-            shutil.copyfile(f, work / "f" / f.name)
-        fc = filt + f"[v0]ass={name}.ass:fontsdir=f[vm]"
+        fdir = _short_fonts_dir(work)
+        fc = filt + f"[v0]ass={name}.ass:fontsdir='{fdir}'[vm]"
     else:
         fc = filt + "[v0]null[vm]"
     dur = max(0.1, float(end) - float(start))
@@ -520,6 +609,7 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
         and (float(start) + 25.0) <= float(peak_t) <= (float(end) - 10.0)
     )
     eff_cover = default_cover
+    dyn_cover_sig = ""
     if has_dc and layout != "horizontal":
         try:
             from . import covers
@@ -539,6 +629,7 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
             )
             if dyn_cov.is_file():
                 eff_cover = dyn_cov
+                dyn_cover_sig = covers.cover_signature(title, layout, covers._extract_part_label(title))
         except Exception:  # noqa: BLE001
             eff_cover = default_cover
     if has_dc and cover_first_frame:
@@ -588,7 +679,7 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
         _encode_cmd(work, base, f"{name}.mp4", enc_timeout)
     if has_dc:
         shutil.copyfile(str(eff_cover), str(work / f"{name}.jpg"))
-    else:
+    elif not skip_frame_jpg:
         if peak_t is not None and start <= float(peak_t) <= end:
             cover_t = max(0.0, min(max(0.0, dur + pre_dur - 0.1), float(peak_t) - start + pre_dur))
         else:
@@ -599,4 +690,9 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
         f = work / f"{name}.{ext}"
         if f.exists():
             shutil.move(str(f), str(out_dir / f"{name}.{ext}"))
-    return {"file": f"{name}.mp4", "cover": f"{name}.jpg", "layout": layout, "has_default_cover": has_dc}
+    out_meta = {"file": f"{name}.mp4", "cover": f"{name}.jpg", "layout": layout, "has_default_cover": has_dc}
+    if dyn_cover_sig:
+        out_meta["cover_sig"] = dyn_cover_sig
+        if cover_first_frame:
+            out_meta["concept_c_ff"] = True
+    return out_meta

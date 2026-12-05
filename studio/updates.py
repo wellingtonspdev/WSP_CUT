@@ -15,12 +15,12 @@ import time
 
 import httpx
 
-from . import config
+from . import config, net
 
 REPO = (config.env("PEAKCUT_UPDATE_REPO") or "wellingtonspdev/WSP_CUT").strip().strip("/")
 BRANCH = (config.env("PEAKCUT_UPDATE_BRANCH") or "main").strip()
 ON = config.env("PEAKCUT_UPDATE_CHECK", "1") != "0" and bool(re.fullmatch(r"[\w.\-]+/[\w.\-]+", REPO))
-EVERY = 60
+EVERY = 1800
 UA = {"User-Agent": "ViceCutAI-update-check"}
 _state = {"checked": 0.0, "result": None, "seen": "", "notes": None}
 _lock = threading.Lock()
@@ -56,7 +56,7 @@ RUNNING = current()       # the code in memory: what PeakCut is actually running
 
 def newest() -> str:
     """The commit the project is on right now, from the address git itself asks. "" if it cannot be told."""
-    r = httpx.get(f"https://github.com/{REPO}.git/info/refs", params={"service": "git-upload-pack"}, headers=UA, timeout=15)
+    r = net.get(f"https://github.com/{REPO}.git/info/refs", params={"service": "git-upload-pack"}, headers=UA, timeout=15)
     if r.status_code != 200:
         return ""                            # a private repository, or GitHub is having a moment
     m = re.search(rb"([0-9a-f]{40}) refs/heads/" + re.escape(BRANCH).encode() + rb"[\x00\n]", r.content)
@@ -65,8 +65,8 @@ def newest() -> str:
 
 def _what_changed(here: str):
     """(how many commits newer, their first lines, newest first), or None if GitHub's API will not say right now."""
-    r = httpx.get(f"https://api.github.com/repos/{REPO}/compare/{here}...{BRANCH}", timeout=20,
-                  headers={"Accept": "application/vnd.github+json", **UA})
+    r = net.get(f"https://api.github.com/repos/{REPO}/compare/{here}...{BRANCH}", timeout=20,
+                headers={"Accept": "application/vnd.github+json", **UA})
     if r.status_code != 200:
         return None
     d = r.json()

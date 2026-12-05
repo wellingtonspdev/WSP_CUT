@@ -1759,14 +1759,23 @@ def _worker_loop():
             _queue.task_done()
 
 
+_sweep_wake = threading.Event()
+
+
+def notify_user(_uid: str = ""):
+    """Wake the background Drive sweep early after a clip finishes or posts, without 60s busy polling."""
+    _sweep_wake.set()
+
+
 def _sweep_loop():
-    time.sleep(15)
+    _sweep_wake.wait(15.0)
     while True:
+        _sweep_wake.clear()
         try:
             sweep_all()
         except Exception:  # noqa: BLE001
             pass
-        time.sleep(60)
+        _sweep_wake.wait(300.0)
 
 
 def start():

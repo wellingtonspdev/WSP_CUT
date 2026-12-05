@@ -3,26 +3,101 @@
 It runs in one of two places. On this machine's processors (the default), or, when PEAKCUT_ASR_URL is set, on a
 separate machine with a graphics card (studio/asr_worker.py), which does the same work many times faster. If that
 machine cannot be reached, the pieces are done here instead, so transcription never stops because of it."""
+import gc
 import os
 import queue
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
-from . import config
+from . import config, net, perf
 
 _lock = threading.Lock()
+_idle_lock = threading.Lock()
+_idle_started = False
+_last_used = 0.0
+_cpu_cfg_warned = False
 
-# Several copies of the speech model, each on a few cores, instead of one copy on all of them: one copy cannot keep
-# a big machine busy, and several videos transcribing at once would queue behind each other inside it. On a small
-# machine (under 8 cores) this is still a single copy, as before.
 _CPUS = os.cpu_count() or 4
 PROVIDER = os.environ.get("PEAKCUT_ASR_PROVIDER", "cpu").strip().lower() or "cpu"      # "cuda" on a graphics card
-THREADS = int(os.environ.get("PEAKCUT_ASR_THREADS") or (4 if _CPUS >= 8 else max(2, _CPUS - 2)))
-COPIES = int(os.environ.get("PEAKCUT_ASR_COPIES") or (1 if PROVIDER != "cpu" else max(1, _CPUS // THREADS) if _CPUS >= 8 else 1))
+THREADS = perf.current()["asr_threads"]
+COPIES = perf.current()["asr_copies"]
 _free: "queue.LifoQueue" = queue.LifoQueue()
 _made = 0
+
+
+def onnx_cpu_config_path() -> Path:
+    """Create and return the ONNX CPU provider config file that disables sticky arena retention."""
+    cfg = config.MODELS_DIR / "onnx_cpu.config"
+    want = "EnableCpuMemArena=0\nEnableMemPattern=0\n"
+    try:
+        if not cfg.is_file() or cfg.read_text(encoding="utf-8") != want:
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            cfg.write_text(want, encoding="utf-8")
+    except OSError:
+        pass
+    return cfg
+
+
+def apply_profile():
+    """Refresh active thread/copy limits from studio.perf and shed excess idle models."""
+    global THREADS, COPIES, _made
+    eff = perf.current()
+    THREADS = eff["asr_threads"]
+    COPIES = eff["asr_copies"]
+    with _lock:
+        while _made > COPIES:
+            try:
+                _free.get_nowait()
+                _made -= 1
+            except queue.Empty:
+                break
+
+
+def unload_idle(force: bool = False) -> int:
+    """Release idle speech recognizer copies from memory and run GC. Returns number released."""
+    global _made
+    idle_sec = perf.current()["asr_idle_unload_sec"]
+    if not force:
+        if idle_sec <= 0 or _made <= 0:
+            return 0
+        if time.time() - _last_used < idle_sec:
+            return 0
+    released = 0
+    with _lock:
+        while True:
+            try:
+                _free.get_nowait()
+                _made = max(0, _made - 1)
+                released += 1
+            except queue.Empty:
+                break
+    if released:
+        gc.collect()
+    return released
+
+
+def _ensure_idle_watcher():
+    global _idle_started
+    with _idle_lock:
+        if _idle_started:
+            return
+        _idle_started = True
+
+    def _loop():
+        global _idle_started
+        while True:
+            time.sleep(15.0)
+            if _made <= 0:
+                with _idle_lock:
+                    if _made <= 0:
+                        _idle_started = False
+                        return
+            unload_idle(force=False)
+
+    threading.Thread(target=_loop, name="asr-idle", daemon=True).start()
 
 # The machine with the graphics card, if there is one.
 REMOTE = os.environ.get("PEAKCUT_ASR_URL", "").strip().rstrip("/")
@@ -126,25 +201,39 @@ def _load_sherpa():
 
 
 def _new():
+    global _cpu_cfg_warned
     sherpa_onnx = _sherpa()
     from . import fetch_model
     fetch_model.ensure()             # downloaded here, once, if it was never fetched
     d = config.ASR_MODEL_DIR
-    return sherpa_onnx.OfflineRecognizer.from_transducer(
+    eff = perf.current()
+    threads = eff["asr_threads"]
+    common = dict(
         **_model_files(d),
         tokens=str(d / "tokens.txt"),
-        num_threads=THREADS,
+        num_threads=threads,
         sample_rate=16000,
         feature_dim=80,
         decoding_method="greedy_search",
         model_type="nemo_transducer",
-        provider=PROVIDER,
     )
+    if PROVIDER == "cpu":
+        cfg_path = onnx_cpu_config_path()
+        if cfg_path.is_file():
+            try:
+                return sherpa_onnx.OfflineRecognizer.from_transducer(**common, provider=f"cpu:{cfg_path}")
+            except Exception as e:  # noqa: BLE001
+                if not _cpu_cfg_warned:
+                    _cpu_cfg_warned = True
+                    print(f"[asr] cpu.config not supported by this sherpa-onnx build ({e}); using default cpu.", flush=True)
+    return sherpa_onnx.OfflineRecognizer.from_transducer(**common, provider=PROVIDER)
 
 
 def _take():
     """A free copy of the model: one that is idle, a new one while there is room for more, else wait for one."""
-    global _made
+    global _made, _last_used, COPIES
+    COPIES = perf.current()["asr_copies"]
+    _last_used = time.time()
     try:
         return _free.get_nowait()
     except queue.Empty:
@@ -155,7 +244,9 @@ def _take():
             _made += 1
     if make:
         try:
-            return _new()
+            rec = _new()
+            _ensure_idle_watcher()
+            return rec
         except Exception:
             with _lock:
                 _made -= 1
@@ -165,7 +256,9 @@ def _take():
 
 def _take_now():
     """A copy of the model if one is free (or can still be made) this instant, else None."""
-    global _made
+    global _made, _last_used, COPIES
+    COPIES = perf.current()["asr_copies"]
+    _last_used = time.time()
     try:
         return _free.get_nowait()
     except queue.Empty:
@@ -177,7 +270,9 @@ def _take_now():
     if not make:
         return None
     try:
-        return _new()
+        rec = _new()
+        _ensure_idle_watcher()
+        return rec
     except Exception:
         with _lock:
             _made -= 1
@@ -192,14 +287,19 @@ def _recognizer():
 
 
 def _chunks(audio: np.ndarray, lo=12.0, hi=24.0):
-    """Split at the quietest point between lo and hi seconds so words are not cut in half."""
+    """Split at the quietest point between lo and hi seconds so words are not cut in half.
+    Computes 50 ms frame RMS in 60 s blocks to avoid duplicating hours of int16 audio into float32."""
     sr, hop = 16000, 800  # 50 ms frames
     n = len(audio)
     frames = n // hop
     if frames == 0:
         return
-    x = audio[: frames * hop].reshape(frames, hop).astype(np.float32)
-    rms = np.sqrt((x ** 2).mean(axis=1))
+    rms = np.empty(frames, dtype=np.float32)
+    block_frames = 1200  # 60 s per block (~1.9 MB float32 temporary instead of hundreds of MB)
+    for f0 in range(0, frames, block_frames):
+        f1 = min(frames, f0 + block_frames)
+        blk = audio[f0 * hop : f1 * hop].reshape(f1 - f0, hop).astype(np.float32)
+        np.sqrt(np.mean(blk * blk, axis=1), out=rms[f0:f1])
     pos = 0
     while pos < n:
         if n - pos <= hi * sr:
@@ -242,6 +342,7 @@ def _words(tokens, timestamps, a: int, b: int) -> list:
 
 def decode_pieces(pieces: list, rec=None) -> list:
     """[(tokens, timestamps), ...] for float32 pieces of audio, done on this machine with one copy of the model."""
+    global _last_used
     streams = []
     rec = rec or _take()       # held only for these pieces, so videos transcribing at once take turns fairly
     try:
@@ -251,6 +352,7 @@ def decode_pieces(pieces: list, rec=None) -> list:
             streams.append(st)
         rec.decode_streams(streams)
     finally:
+        _last_used = time.time()
         _free.put(rec)
     return [(list(st.result.tokens), [float(t) for t in st.result.timestamps]) for st in streams]
 
@@ -263,9 +365,9 @@ def _decode_remote(pieces: list) -> list:
     """The same, on the machine with the graphics card. Audio goes as 16-bit sound, the answer comes back as text."""
     import httpx
     raw = [np.clip(seg * 32768.0, -32768, 32767).astype("<i2") for seg in pieces]
-    r = httpx.post(REMOTE + "/decode", content=b"".join(x.tobytes() for x in raw), timeout=httpx.Timeout(120, connect=4),
-                   headers={"Authorization": "Bearer " + REMOTE_TOKEN, "X-Lens": ",".join(str(len(x)) for x in raw),
-                            "Content-Type": "application/octet-stream"})
+    r = net.post(REMOTE + "/decode", content=b"".join(x.tobytes() for x in raw), timeout=httpx.Timeout(120, connect=4),
+                 headers={"Authorization": "Bearer " + REMOTE_TOKEN, "X-Lens": ",".join(str(len(x)) for x in raw),
+                          "Content-Type": "application/octet-stream"})
     r.raise_for_status()
     got = r.json()["pieces"]
     if len(got) != len(pieces):
@@ -279,11 +381,15 @@ def transcribe(audio: np.ndarray, on_progress=None) -> list:
     global _remote_down_until
     words = []
     todo = []
+    silence_thresh = 0.003 * 32768.0
     for a, b in _chunks(audio):
-        seg = audio[a:b].astype(np.float32) / 32768.0
-        if len(seg) < 4800 or float(np.sqrt((seg ** 2).mean())) < 0.003:
+        if b - a < 4800:
+            continue
+        sl = audio[a:b]
+        # Avoid keeping float32 copies of the entire video in RAM; test RMS lazily and store only (a, b) indices.
+        if float(np.sqrt(np.mean(sl.astype(np.float32) ** 2))) < silence_thresh:
             continue  # silence: skip, saves time and avoids made-up words
-        todo.append((a, b, seg))
+        todo.append((a, b))
     remote = _remote_ok()
     size = max(1, REMOTE_BATCH if remote else BATCH)
     groups = [todo[i:i + size] for i in range(0, len(todo), size)]
@@ -291,7 +397,7 @@ def transcribe(audio: np.ndarray, on_progress=None) -> list:
 
     def decode(group):
         global _remote_down_until
-        segs = [seg for _, _, seg in group]
+        segs = [audio[a:b].astype(np.float32) * (1.0 / 32768.0) for a, b in group]
         got = None
         while got is None:
             # whichever is free first: a place on the card's machine, or a copy of the model on this one
@@ -318,7 +424,7 @@ def transcribe(audio: np.ndarray, on_progress=None) -> list:
                     raise
                 continue
             time.sleep(0.02)
-        out = [_words(tok, ts, a, b) for (a, b, _), (tok, ts) in zip(group, got)]
+        out = [_words(tok, ts, a, b) for (a, b), (tok, ts) in zip(group, got)]
         done[0] += 1
         if on_progress:
             on_progress(done[0] / len(groups))
@@ -326,7 +432,7 @@ def transcribe(audio: np.ndarray, on_progress=None) -> list:
 
     # Pieces are independent, so they go to every copy of the model that is free: a video alone on the server
     # uses all of it, and several videos share it piece by piece. The words come back in order.
-    workers = REMOTE_PARALLEL if remote else COPIES
+    workers = REMOTE_PARALLEL if remote else perf.current()["asr_copies"]
     if workers > 1 and len(groups) > 1:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(min(workers, len(groups)), thread_name_prefix="asr") as ex:

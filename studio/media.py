@@ -95,12 +95,76 @@ class _Quiet:
     def error(self, m): pass
 
 
+import threading
+import time
+from collections import OrderedDict
+
+_info_lock = threading.Lock()
+_info_cache: "OrderedDict[str, tuple[float, dict]]" = OrderedDict()
+_INFO_CACHE_TTL = 600.0
+_INFO_CACHE_MAX = 32
+
+
+def _allowed_extractors() -> list[str]:
+    """Restrict yt-dlp extractor loading to configured sites instead of 1,800+ extractors."""
+    sites = config.ALLOWED_SITES
+    allowed = []
+    for s in sites:
+        if "youtube" in s or "youtu.be" in s:
+            for e in ("youtube", "youtube:tab"):
+                if e not in allowed:
+                    allowed.append(e)
+        elif "twitch" in s:
+            for e in ("twitch:vod", "twitch:clips", "twitch:stream", "twitch"):
+                if e not in allowed:
+                    allowed.append(e)
+        elif "kick" in s:
+            for e in ("kick:live", "kick:vod", "kick:clips", "kick"):
+                if e not in allowed:
+                    allowed.append(e)
+        else:
+            if "default" not in allowed:
+                allowed.append("default")
+    return allowed or ["default"]
+
+
 def _ydl(opts):
     import yt_dlp
+    base = {
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "logger": _Quiet(),
+        "extract_flat": "in_playlist",
+        "playlistend": 1,
+        "socket_timeout": 20,
+        "concurrent_fragment_downloads": 4,
+        "allowed_extractors": _allowed_extractors(),
+    }
+    base.update(opts)
     # a channel or playlist link is answered as "a list" straight away, never walked video by video
-    return yt_dlp.YoutubeDL({"noplaylist": True, "quiet": True, "no_warnings": True, "logger": _Quiet(),
-                             "extract_flat": "in_playlist", "playlistend": 1, "socket_timeout": 20,
-                             "concurrent_fragment_downloads": 4, **opts})
+    return yt_dlp.YoutubeDL(base)
+
+
+def cached_extract_info(url: str, extra_opts: dict | None = None) -> dict:
+    """Extract yt-dlp metadata once per URL and reuse it across info, preview and captions for 10 min."""
+    key = str(url or "").strip()
+    now = time.time()
+    if not extra_opts:
+        with _info_lock:
+            hit = _info_cache.get(key)
+            if hit and now - hit[0] < _INFO_CACHE_TTL:
+                _info_cache.move_to_end(key)
+                return hit[1]
+    with _youtube_guard(key), _ydl(extra_opts or {}) as ydl:
+        data = ydl.extract_info(key, download=False)
+    if not extra_opts and isinstance(data, dict):
+        with _info_lock:
+            _info_cache[key] = (now, data)
+            _info_cache.move_to_end(key)
+            while len(_info_cache) > _INFO_CACHE_MAX:
+                _info_cache.popitem(last=False)
+    return data
 
 
 def _video_format(height):
@@ -117,8 +181,7 @@ def _biggest(job_dir: Path, stem: str) -> Path:
 
 def info(url: str) -> dict:
     """Title, channel and length, without downloading anything."""
-    with _youtube_guard(url), _ydl({}) as ydl:
-        i = ydl.extract_info(url, download=False)
+    i = cached_extract_info(url)
     return {"title": i.get("title") or "", "uploader": i.get("uploader") or i.get("channel") or "",
             "duration": float(i.get("duration") or 0), "is_live": bool(i.get("is_live")),
             "thumbnail": i.get("thumbnail") or "", "kind": i.get("_type") or "video"}
@@ -129,18 +192,18 @@ def youtube_words(url: str):
     has none. Only the transcript in the language that was spoken is used, never a translation."""
     if not is_youtube(url):
         return None
-    import json
-    with _youtube_guard(url), _ydl({}) as ydl:
-        i = ydl.extract_info(url, download=False)
-        auto = i.get("automatic_captions") or {}
-        key = next((k for k in auto if k.endswith("-orig")), None)
-        if not key and i.get("language") in auto:
-            key = i["language"]
-        track = next((f for f in auto.get(key) or [] if f.get("ext") == "json3" and f.get("url")), None) if key else None
-        if not track:
-            return None
-        raw = ydl.urlopen(track["url"]).read(40_000_000)
-    return _caption_words(json.loads(raw)), key.replace("-orig", "")
+    from . import jsonx, net
+    i = cached_extract_info(url)
+    auto = i.get("automatic_captions") or {}
+    key = next((k for k in auto if k.endswith("-orig")), None)
+    if not key and i.get("language") in auto:
+        key = i["language"]
+    track = next((f for f in auto.get(key) or [] if f.get("ext") == "json3" and f.get("url")), None) if key else None
+    if not track:
+        return None
+    r = net.get(track["url"], timeout=30)
+    r.raise_for_status()
+    return _caption_words(jsonx.loads(r.content[:40_000_000])), key.replace("-orig", "")
 
 
 def youtube_target_words(url: str, target_lang: str = "en"):
@@ -148,19 +211,19 @@ def youtube_target_words(url: str, target_lang: str = "en"):
     first, otherwise YouTube's automatic translation. Word list like youtube_words, or None."""
     if not is_youtube(url):
         return None
-    import json
+    from . import jsonx, net
     codes = ("pt-BR", "pt", "pt-PT") if str(target_lang or "").lower().startswith("pt") else ("en", "en-US", "en-GB")
-    with _youtube_guard(url), _ydl({}) as ydl:
-        i = ydl.extract_info(url, download=False)
-        tracks = []
-        for group in (i.get("subtitles") or {}, i.get("automatic_captions") or {}):
-            for k in codes:
-                tracks.append(next((f for f in group.get(k) or [] if f.get("ext") == "json3" and f.get("url")), None))
-        track = next((t for t in tracks if t), None)
-        if not track:
-            return None
-        raw = ydl.urlopen(track["url"]).read(40_000_000)
-    words = _caption_words(json.loads(raw))
+    i = cached_extract_info(url)
+    tracks = []
+    for group in (i.get("subtitles") or {}, i.get("automatic_captions") or {}):
+        for k in codes:
+            tracks.append(next((f for f in group.get(k) or [] if f.get("ext") == "json3" and f.get("url")), None))
+    track = next((t for t in tracks if t), None)
+    if not track:
+        return None
+    r = net.get(track["url"], timeout=30)
+    r.raise_for_status()
+    words = _caption_words(jsonx.loads(r.content[:40_000_000]))
     return words or None
 
 
@@ -327,10 +390,16 @@ def load_audio(wav: Path) -> np.ndarray:
 
 
 def loudness_per_second(audio: np.ndarray) -> np.ndarray:
-    """RMS level in dB for each second of audio."""
+    """RMS level in dB for each second of audio (computed in 60 s chunks to avoid full float32 duplication)."""
     n = len(audio) // 16000
     if n == 0:
         return np.zeros(1, dtype=np.float32)
-    x = audio[: n * 16000].reshape(n, 16000).astype(np.float32) / 32768.0
-    rms = np.sqrt((x ** 2).mean(axis=1) + 1e-10)
-    return (20 * np.log10(rms)).astype(np.float32)
+    out = np.empty(n, dtype=np.float32)
+    scale = 1.0 / 32768.0
+    step = 60
+    for s0 in range(0, n, step):
+        s1 = min(n, s0 + step)
+        blk = audio[s0 * 16000 : s1 * 16000].reshape(s1 - s0, 16000).astype(np.float32) * scale
+        rms = np.sqrt(np.mean(blk * blk, axis=1) + 1e-10)
+        out[s0:s1] = (20.0 * np.log10(rms)).astype(np.float32)
+    return out

@@ -1,4 +1,5 @@
 """Remote access helper: detects LAN/Cloudflare tunnel URLs, manages quick tunnels, and renders crisp offline QR SVGs."""
+import atexit
 import html
 import os
 import re
@@ -9,13 +10,23 @@ import threading
 import time
 from pathlib import Path
 
-from . import config
+from . import config, net
 
 _lock = threading.RLock()
 _tunnel_proc = None
 _tunnel_url = ""
+_leases: set[str] = set()
 _URL_FILE = config.DATA_DIR / "tunnel_url.txt"
+_PID_FILE = config.DATA_DIR / "cloudflared.pid"
 _TRYCF_RE = re.compile(r"https://[a-z0-9\-]+\.trycloudflare\.com", re.I)
+
+# Remember the permanent configured base URL (ignore stale trycloudflare URLs left over from earlier runs).
+_raw_pub = str(config.PUBLIC_URL or "").rstrip("/")
+_base_public_url = (
+    f"http://127.0.0.1:{config.PORT}"
+    if (not _raw_pub or ".trycloudflare.com" in _raw_pub.lower())
+    else _raw_pub
+)
 
 # ===================================================================== Pure-Python QR Code SVG Encoder (Versions 1-8, EC Level M)
 _GF_EXP = [0] * 512
@@ -365,7 +376,7 @@ _last_probe = {"url": "", "ok": False, "at": 0.0}
 
 
 def _persist_public_url(url: str):
-    """Save active tunnel URL to data/tunnel_url.txt, runtime config, and .env (if present)."""
+    """Save active tunnel URL to data/tunnel_url.txt and runtime config (never mutating .env with ephemeral URLs)."""
     u = str(url or "").rstrip("/")
     if not u.startswith("https://"):
         return
@@ -375,20 +386,14 @@ def _persist_public_url(url: str):
         pass
     config.PUBLIC_URL = u
     config.HTTPS = True
+
+
+def _write_pid(pid: int | None):
     try:
-        env_path = (config.DATA_DIR / ".env") if config.FROZEN else (config.ROOT / ".env")
-        if env_path.is_file():
-            lines = env_path.read_text(encoding="utf-8").splitlines()
-            out, replaced = [], False
-            for ln in lines:
-                if re.match(r"^\s*PEAKCUT_PUBLIC_URL\s*=", ln):
-                    out.append(f"PEAKCUT_PUBLIC_URL={u}")
-                    replaced = True
-                else:
-                    out.append(ln)
-            if not replaced:
-                out.append(f"PEAKCUT_PUBLIC_URL={u}")
-            env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+        if pid is None:
+            _PID_FILE.unlink(missing_ok=True)
+        else:
+            _PID_FILE.write_text(str(pid), encoding="utf-8")
     except OSError:
         pass
 
@@ -403,8 +408,7 @@ def tunnel_alive(url: str | None = None, timeout_sec: float = 4.0, *, use_cache:
         return bool(_last_probe["ok"])
     ok = False
     try:
-        import httpx as _httpx
-        r = _httpx.get(target + "/healthz", timeout=timeout_sec)
+        r = net.get(target + "/healthz", timeout=timeout_sec)
         ok = r.status_code == 200
     except Exception:  # noqa: BLE001
         ok = False
@@ -426,6 +430,21 @@ def _stop_stale_cloudflared():
                 pass
         _tunnel_proc = None
     _tunnel_url = ""
+    # Also kill a recorded PID from an earlier crash if still alive.
+    try:
+        if _PID_FILE.is_file():
+            old_pid = int(_PID_FILE.read_text(encoding="utf-8").strip() or "0")
+            if old_pid > 0 and os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/F", "/PID", str(old_pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=4,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+    except Exception:  # noqa: BLE001
+        pass
+    _write_pid(None)
     if os.name == "nt":
         try:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -446,6 +465,23 @@ def _stop_stale_cloudflared():
             pass
 
 
+def stop_tunnel():
+    """Shut down the managed quick tunnel, clear tunnel_url.txt, and restore the base PUBLIC_URL."""
+    with _lock:
+        _leases.clear()
+        _stop_stale_cloudflared()
+        try:
+            _URL_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+        config.PUBLIC_URL = _base_public_url
+        config.HTTPS = _base_public_url.startswith("https://")
+        _last_probe.update(url="", ok=False, at=0.0)
+
+
+atexit.register(stop_tunnel)
+
+
 def _active_tunnel_url() -> str:
     """Return the active public HTTPS tunnel URL, preferring live runtime/config over stale tunnel_url.txt."""
     if _tunnel_url and (_tunnel_proc is None or _tunnel_proc.poll() is None):
@@ -458,13 +494,12 @@ def _active_tunnel_url() -> str:
 
 
 def start_tunnel(timeout_sec: float = 12.0, *, force: bool = False) -> str:
-    """Launch a Cloudflare Quick Tunnel to local port, persist URL, and update config.PUBLIC_URL."""
+    """Launch a single Cloudflare Quick Tunnel to local port, persist URL, and update config.PUBLIC_URL."""
     global _tunnel_proc, _tunnel_url
     with _lock:
         if not force and _tunnel_proc and _tunnel_proc.poll() is None and _tunnel_url:
             return _tunnel_url
-        if force:
-            _stop_stale_cloudflared()
+        _stop_stale_cloudflared()
         bin_path = _find_cloudflared()
         if not bin_path:
             raise RuntimeError("cloudflared não encontrado neste computador.")
@@ -479,6 +514,7 @@ def start_tunnel(timeout_sec: float = 12.0, *, force: bool = False) -> str:
             creationflags=flags,
         )
         _tunnel_proc = proc
+        _write_pid(proc.pid)
     found = []
 
     def _reader():
@@ -500,6 +536,7 @@ def start_tunnel(timeout_sec: float = 12.0, *, force: bool = False) -> str:
             break
         time.sleep(0.25)
     if not found:
+        stop_tunnel()
         raise RuntimeError("Não foi possível obter a URL do túnel Cloudflare no momento.")
     return found[0]
 
@@ -522,6 +559,26 @@ def ensure_live_tunnel(timeout_sec: float = 15.0) -> str:
     return new_url
 
 
+def acquire_tunnel(lease: str, timeout_sec: float = 15.0) -> str:
+    """Acquire a named lease ('mobile', 'ig:<id>', etc.) on the single on-demand Cloudflare tunnel."""
+    key = str(lease or "mobile").strip() or "mobile"
+    url = ensure_live_tunnel(timeout_sec=timeout_sec)
+    with _lock:
+        _leases.add(key)
+    return url
+
+
+def release_tunnel(lease: str) -> bool:
+    """Release a named lease. Stops cloudflared when no leases remain. Returns True if stopped."""
+    key = str(lease or "mobile").strip() or "mobile"
+    with _lock:
+        _leases.discard(key)
+        if _leases:
+            return False
+    stop_tunnel()
+    return True
+
+
 def info(mode: str = "auto") -> dict:
     tunnel = _active_tunnel_url()
     lan_ip = _lan_ip()
@@ -534,12 +591,16 @@ def info(mode: str = "auto") -> dict:
         active_url = local_url
     else:
         active_url = tunnel_app or lan_url or local_url
+    with _lock:
+        leases = sorted(_leases)
     return {
         "tunnel_url": tunnel_app,
         "lan_url": lan_url,
         "local_url": local_url,
         "active_url": active_url,
         "tunnel_active": bool(tunnel),
+        "mobile_active": "mobile" in leases,
+        "leases": leases,
         "cloudflared_installed": bool(_find_cloudflared()),
         "accounts_on": bool(config.ACCOUNTS),
         "qr_svg": qr_svg(active_url, box_px=228),

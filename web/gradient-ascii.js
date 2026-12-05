@@ -467,7 +467,8 @@ function GradientASCII(host, {
   lightMode = false,
   fontFamily = DEFAULT_FONT,
   dpr,
-  fps = 24
+  fps = 24,
+  staticAfterIntro = false
 } = {}) {
   const container = document.createElement('div');
   container.className = 'gradient-ascii-container';
@@ -498,7 +499,8 @@ function GradientASCII(host, {
     lightMode,
     fontFamily: fontFamily || DEFAULT_FONT,
     dpr: dpr ?? Math.min(window.devicePixelRatio || 1, 1.25),
-    fps: clamp(fps, 10, 60)
+    fps: clamp(fps, 10, 60),
+    staticAfterIntro: Boolean(staticAfterIntro)
   };
   const settingsRef = { current: settings };
 
@@ -755,19 +757,20 @@ function GradientASCII(host, {
       }
       const dt = last ? clamp((now - last) / 1000, 0.001, 0.1) : 1 / 24;
       last = now;
-      if (!reduce) {
+      const isStatic = Boolean(reduce || s.staticAfterIntro);
+      if (!isStatic) {
         time += dt * s.speed * 0.5;
         glyphTime += dt * Math.max(s.speed, 0.15);
       }
       if (introClock < 1) introClock = Math.min(1, introClock + dt / INTRO_SECONDS);
       grainClock += dt;
-      if (!reduce && grainClock > 1 / 24) {
+      if (!isStatic && grainClock > 1 / 24) {
         grainClock = 0;
         frameSeed = (frameSeed + 1) % 97;
       }
       updateInput(dt);
       draw();
-      const busy = !reduce || introClock < 1 || clicks.length > 0 || trail.length > 0;
+      const busy = !isStatic || introClock < 1 || clicks.length > 0 || trail.length > 0;
       if (busy) raf = requestAnimationFrame(frame);
       else last = 0;
     };

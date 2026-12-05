@@ -369,21 +369,39 @@ class Session:
         self.ended = True
 
     def _scan_segments(self):
-        """Pick up buffer pieces ffmpeg has finished writing."""
+        """Pick up buffer pieces ffmpeg has finished writing using byte offsets instead of re-reading full CSVs."""
         with self.lock:
+            offsets = getattr(self, "_csv_off", None)
+            if offsets is None:
+                offsets = self._csv_off = {}
             for i in range(1, self.part + 1):
                 f = self.buf / f"p{i:02d}.csv"
                 if not f.exists():
                     continue
-                rows = [r.split(",") for r in f.read_text(encoding="utf-8", errors="ignore").splitlines() if r.count(",") >= 2]
-                for name, a, b in (r[:3] for r in rows[self.csv_seen.get(i, 0):]):
+                pos = offsets.get(i, 0)
+                try:
+                    with f.open("rb") as fh:
+                        fh.seek(pos)
+                        chunk = fh.read()
+                        if not chunk:
+                            continue
+                        last_nl = chunk.rfind(b"\n")
+                        if last_nl < 0:
+                            continue
+                        complete = chunk[:last_nl + 1]
+                        offsets[i] = pos + len(complete)
+                except OSError:
+                    continue
+                for line in complete.decode("utf-8", errors="ignore").splitlines():
+                    if line.count(",") < 2:
+                        continue
+                    name, a, b = line.split(",")[:3]
                     try:
                         dur = max(0.0, float(b) - float(a))
                     except ValueError:
                         continue
                     self.segments.append((self.buf / name, self.seg_clock, self.seg_clock + dur))
                     self.seg_clock += dur
-                self.csv_seen[i] = len(rows)
             keep_min = self.settings["buffer_min"]
             if self.settings.get("long_enabled"):
                 keep_min = max(keep_min, int(self.settings.get("long_max_len", 900)) // 60 + 15)
@@ -463,7 +481,8 @@ class Session:
             hurry = self.ended or bool(self.manual)
             if n < (SR if hurry else SR * 7):   # about every 7 s, so "what was just said" really is live
                 return False
-            audio = np.frombuffer(bytes(self.pending[: n * 2]), dtype=np.int16)
+            # Copy only the needed slice once instead of re-allocating the whole pending buffer
+            audio = np.frombuffer(memoryview(self.pending)[: n * 2], dtype=np.int16).copy()
             base = self.pending_base
         cut = n
         if not hurry or n > SR * 24:
@@ -478,8 +497,25 @@ class Session:
             self.pending_base += cut
             self.words += words
             self.t_done = self.pending_base / SR
+            # Prune chat dict entries older than 30 minutes to keep RAM bounded on multi-hour lives
+            cutoff_sec = int(self.t_done) - 1800
+            if cutoff_sec > 0 and len(self.chat) > 2000:
+                for old_s in [t for t in self.chat if t < cutoff_sec]:
+                    self.chat.pop(old_s, None)
         self._triggers(words)
-        (self.dir / "words.json").write_text(json.dumps(self.words), encoding="utf-8")
+        # Append-only NDJSON during live avoids rewriting multi-MB words.json every 7s; flush words.json every 5 min
+        if words:
+            try:
+                with (self.dir / "words.jsonl").open("a", encoding="utf-8") as wf:
+                    for w in words:
+                        wf.write(json.dumps(w, separators=(",", ":")) + "\n")
+            except OSError:
+                pass
+        now_t = time.time()
+        last_wf = getattr(self, "_last_words_flush", 0.0)
+        if self.ended or (now_t - last_wf) >= 300.0:
+            self._last_words_flush = now_t
+            (self.dir / "words.json").write_text(json.dumps(self.words, separators=(",", ":")), encoding="utf-8")
         return True
 
     AUTO_BEFORE, AUTO_AFTER, AUTO_GAP = 55, 35, 60   # wide 90s context around a jump so setup + payoff stay intact
@@ -1103,17 +1139,20 @@ class Session:
                 self._derive_shorts_from_long(clip)
 
     def _align(self, src, guess, dur):
-        """Where `src` really starts on the transcript clock. The video pieces and the audio feed keep separate
-        clocks that drift apart, so transcribe the clip's own audio and line its words up with the live words.
-        Local speech model only: no AI calls."""
+        """Where `src` really starts on the transcript clock. Transcribes only the first 30s of `src`
+        (sufficient for median clock drift, avoiding re-transcribing entire 15-20 min long clips)."""
         key = lambda w: re.sub(r"[^a-z0-9]", "", w.lower())
         try:
+            probe_dur = min(30.0, max(5.0, float(dur or 30.0)))
             wav = src.with_suffix(".wav")
-            media.extract_audio(src, wav)
+            media.run([
+                "ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000",
+                "-t", f"{probe_dur:.1f}", "-af", "aresample=async=1:first_pts=0", "-c:a", "pcm_s16le", str(wav),
+            ])
             heard = transcribe.transcribe(media.load_audio(wav))
             wav.unlink(missing_ok=True)
             with self.lock:
-                near = [w for w in self.words if guess - 15 <= w["s"] <= guess + dur + 15]
+                near = [w for w in self.words if guess - 15 <= w["s"] <= guess + probe_dur + 15]
             diffs = []
             for h in heard:
                 k = key(h["w"])
@@ -1149,7 +1188,8 @@ class Session:
                       "every_min": int(self.settings.get("ai_every_min", 3)) or 3,
                       "auto": None,
                       "pending_clips": len(self.manual)})
-        jobs.save(self.job)
+        # Debounce disk writes for 2s live telemetry while bumping live sync counter immediately
+        jobs.save(self.job, urgent=False, section="live")
 
     def _analyze(self):
         cid = self.job["creator"]
@@ -1206,7 +1246,11 @@ class Session:
                 time.sleep(2)
         failed = bool(self.job.get("error")) and not started
         self.job.update(status="error" if failed else "done", stage="Could not record" if failed else self.end_note)
-        jobs.save(self.job)
+        try:
+            (self.dir / "words.json").write_text(json.dumps(self.words, separators=(",", ":")), encoding="utf-8")
+        except OSError:
+            pass
+        jobs.save(self.job, urgent=True)
         creators.log(cid, f"Recording finished ({self.end_note.lower()}): {len(self.job['clips'])} clips, "
                           f"{round(self.samples / SR / 60)} min" if not failed else f"Recording failed: {self.job['error']}")
 
