@@ -510,13 +510,23 @@ def _yt_lang_code(lang: str = "") -> str:
 
 
 def youtube_upload(acc, path: Path, title: str, description: str, tags: list, privacy: str,
-                   is_short: bool = True, thumb_path: Path | None = None, lang: str = ""):
+                   is_short: bool = True, thumb_path: Path | None = None, lang: str = "",
+                   publish_at: float | None = None):
     token = _yt_token(acc)
     yt_lang = _yt_lang_code(lang)
+    status_obj = {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}
+    if publish_at is not None and float(publish_at) > time.time() + 180:
+        from datetime import datetime, timezone
+        iso_utc = datetime.fromtimestamp(float(publish_at), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        status_obj = {
+            "privacyStatus": "private",
+            "publishAt": iso_utc,
+            "selfDeclaredMadeForKids": False,
+        }
     meta = {"snippet": {"title": re.sub(r"[<>]", "", title)[:100] or "Clip", "description": re.sub(r"[<>]", "", description)[:4900],
                         "tags": tags[:15], "categoryId": "20",
                         "defaultLanguage": yt_lang, "defaultAudioLanguage": yt_lang},
-            "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}}
+            "status": status_obj}
     size = path.stat().st_size
     start = _check(httpx.post("https://www.googleapis.com/upload/youtube/v3/videos",
                               params={"uploadType": "resumable", "part": "snippet,status"}, json=meta,

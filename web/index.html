@@ -4574,6 +4574,11 @@ async function drawSettings() {
           <div class="stor-path"><code>${esc(s.path)}</code>${s.local ? `<button class="btn" data-act="storopen">${ic("folder")}Open folder</button>` : ""}</div>
           <div class="stor-bar ${s.full ? "low" : ""}" role="img" aria-label="${Math.round(usedPct)}% of the drive is used"><i style="width:${usedPct}%"></i></div>
           <div class="stor-nums"><span>VICE CUT AI uses <b>${gb(s.used_gb)}</b></span><span><b>${gb(s.free_gb)}</b> free of ${gb(s.total_gb)} on ${esc(s.drive)}</span></div>
+          <div class="row" style="margin-top:14px;flex-wrap:wrap;gap:8px">
+            <button class="btn primary" type="button" data-act="storcleanup">${ic("bolt")}Liberar espaço agora (.src, brutos, cache TikTok + Drive)</button>
+            <button class="btn" type="button" data-act="ytpresched">${ic("clock")}Pré-agendar no YouTube (publishAt)</button>
+          </div>
+          <p class="sub" style="margin-top:8px">Remove apenas sobras temporárias de clipes finalizados, gravações brutas concluídas e cache pesado do navegador do TikTok (mantém logins e todos os clipes finais). O pré-agendamento YouTube sobe até 2 vídeos futuros por vez respeitando a cota diária da API.</p>
           ${s.fixed ? `<p class="sub" style="margin-top:16px">This folder is set with PEAKCUT_DATA in the .env file. Change it there, or remove that line to choose it here.</p>`
             : S.storOpen ? `<div class="stor-change"><label class="f">New folder<span class="with"><input id="stor_new" placeholder="For example D:\\VICE CUT AI" spellcheck="false" value="${esc(S.storNew || "")}">${s.local ? `<button class="btn" type="button" data-act="storpick">Browse</button>` : ""}</span></label>
                 <label class="ck"><input type="checkbox" id="stor_move" checked>Move everything that is in the current folder there too</label>
@@ -4638,6 +4643,11 @@ async function drawSettings() {
           <div class="ai-form" style="margin-top:20px">
             <label class="sw"><input type="checkbox" id="gd_after_post" ${gd.auto_after_post === false ? "" : "checked"}><span>Archive clips right after posting<small>Moves a clip to Google Drive as soon as all its scheduled posts finish.</small></span></label>
             <label class="f" style="max-width:340px">Archive unposted clips and remove raw videos after (days)<input id="gd_days" type="number" min="0" max="365" step="1" value="${gd.auto_days ?? 3}"><span class="hint">Set to 0 to keep unposted clips on this computer until you archive them yourself.</span></label>
+            <div class="fields">
+              <label class="f">Enviar para o Drive se agendado acima de (horas)<input id="gd_offload_far_hours" type="number" min="0" max="720" step="1" value="${gd.offload_far_hours ?? 48}"><span class="hint">Clipes com postagem mais distante que isso vão para o Drive e saem do disco local${gd.effective_offload_hours != null && gd.effective_offload_hours < (gd.offload_far_hours ?? 48) ? ` (ativo em ${gd.effective_offload_hours}h por disco baixo)` : ""}.</span></label>
+              <label class="f">Baixar do Drive antes da postagem (horas)<input id="gd_prefetch_hours" type="number" min="0" max="72" step="1" value="${gd.prefetch_hours ?? 24}"><span class="hint">Pré-hidrata automaticamente no cache local antes da fila disparar.</span></label>
+              <label class="f">Limpar .src e brutos após concluir (horas)<input id="gd_clean_raw_hours" type="number" min="0" max="720" step="1" value="${gd.clean_raw_hours ?? 24}"><span class="hint">0 desativa a limpeza automática de arquivos brutos e fatias .src.</span></label>
+            </div>
             <label class="sw"><input type="checkbox" id="gd_n8n_enabled" ${gd.n8n_enabled ? "checked" : ""}><span>Exportar fila estratégica para N8N no Google Drive<small>Sobe antecipadamente .mp4 + .jpg + .json em <code>${esc(gd.n8n_root || "PeakCut_N8N")}/YYYY-MM-DD/Shorts|Longos</code> mantendo o arquivo local.</small></span></label>
             <label class="f" style="max-width:340px">Dias à frente na fila N8N (1–14)<input id="gd_n8n_days" type="number" min="1" max="14" step="1" value="${gd.n8n_days_ahead ?? 2}"><span class="hint">Feed HTTP local para N8N: <code>${esc(location.origin)}/api/n8n/due</code>${gd.n8n_exported_count ? ` · <b>${gd.n8n_exported_count}</b> exportado(s)` : ""}</span></label>
             <div class="row"><button class="btn primary" type="button" data-act="gdsave">Save Drive settings</button>${gd.connected ? `<button class="btn sm" type="button" data-act="gdn8nsync">${ic("cloud")}Sincronizar N8N agora</button>` : ""}</div>
@@ -5473,16 +5483,48 @@ document.addEventListener("click", async e => {
         S.gdSetupOpen = false; S.status = await api("/api/status"); toast("Saved. You can connect Google Drive now.", "ok"); return drawSettings();
       } finally { b.disabled = false; }
     }
+    if (a === "storcleanup") {
+      b.disabled = true;
+      try {
+        const r = await send("/api/storage/cleanup", {aggressive: true});
+        const freed = Number(r?.freed_gb || 0).toFixed(2);
+        const queued = Number(r?.drive_queued || 0);
+        const freeNow = r?.storage?.free_gb != null ? ` · Livre agora: ${Number(r.storage.free_gb).toFixed(1)} GB` : "";
+        toast(`Limpeza concluída: ${freed} GB liberados · ${queued} clipe(s) na fila do Drive${freeNow}.`, "ok");
+        await tick(); return drawSettings();
+      } finally { b.disabled = false; }
+    }
+    if (a === "ytpresched") {
+      b.disabled = true;
+      try {
+        const r = await send("/api/youtube/preschedule", {max_uploads: 2, min_ahead_hours: 4, max_ahead_days: 14});
+        const up = Number(r?.uploaded || 0), used = Number(r?.quota_used_today || 0), cap = Number(r?.quota_ceiling || 6);
+        const msg = up > 0
+          ? `${up} vídeo(s) pré-agendado(s) no YouTube (publishAt) · cota hoje: ${used}/${cap}.`
+          : (r?.message || `Nenhum vídeo elegível para pré-agendamento agora (cota hoje: ${used}/${cap}).`);
+        toast(msg, up > 0 ? "ok" : "");
+        await tick(); return drawSettings();
+      } finally { b.disabled = false; }
+    }
     if (a === "gdsave") {
       b.disabled = true;
       try {
         const raw = $("#gd_days").value.trim(), days = raw === "" ? 0 : Number(raw);
         if (!Number.isFinite(days)) throw new Error("Choose a number of days between 0 and 365.");
+        const farRaw = $("#gd_offload_far_hours")?.value?.trim() ?? "48", farH = farRaw === "" ? 0 : Number(farRaw);
+        if (!Number.isFinite(farH) || farH < 0 || farH > 720) throw new Error("Escolha horas de offload entre 0 e 720.");
+        const prefRaw = $("#gd_prefetch_hours")?.value?.trim() ?? "24", prefH = prefRaw === "" ? 0 : Number(prefRaw);
+        if (!Number.isFinite(prefH) || prefH < 0 || prefH > 72) throw new Error("Escolha horas de pré-download entre 0 e 72.");
+        const cleanRaw = $("#gd_clean_raw_hours")?.value?.trim() ?? "24", cleanH = cleanRaw === "" ? 0 : Number(cleanRaw);
+        if (!Number.isFinite(cleanH) || cleanH < 0 || cleanH > 720) throw new Error("Escolha horas de limpeza de brutos entre 0 e 720.");
         const n8nRaw = $("#gd_n8n_days")?.value?.trim() || "2", n8nDays = Number(n8nRaw);
         if (!Number.isFinite(n8nDays) || n8nDays < 1 || n8nDays > 14) throw new Error("Choose N8N days ahead between 1 and 14.");
         const gd = await send("/api/gdrive", {
           auto_after_post: $("#gd_after_post").checked,
           auto_days: Math.round(days),
+          offload_far_hours: Math.round(farH),
+          prefetch_hours: Math.round(prefH),
+          clean_raw_hours: Math.round(cleanH),
           n8n_enabled: !!$("#gd_n8n_enabled")?.checked,
           n8n_days_ahead: Math.round(n8nDays),
         }, "PUT");

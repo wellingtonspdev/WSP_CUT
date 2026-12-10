@@ -47,6 +47,42 @@ def has_open_posts(jid: str, cid: str) -> bool:
         return (str(u), str(jid), str(cid)) in _open_clips
 
 
+def earliest_open_due(jid: str, cid: str) -> float | None:
+    """Earliest scheduled/posting due_at for this clip for the current user, or None if no open posts."""
+    u = str(ctx.uid())
+    earliest = None
+    with _lock:
+        if len(_posts) != _open_index_len:
+            _rebuild_open_index()
+        if (u, str(jid), str(cid)) not in _open_clips:
+            return None
+        for p in _posts:
+            if p.get("user") == u and p.get("job") == jid and p.get("clip") == cid and p.get("status") in OPEN:
+                d = float(p.get("due_at") or 0)
+                if earliest is None or d < earliest:
+                    earliest = d
+    return earliest
+
+
+def upcoming_drive_clips(hours: float = 24.0, limit: int = 30, now: float | None = None) -> list[tuple[str, str, float]]:
+    """Distinct (job_id, clip_id, earliest_due_at) scheduled within the next `hours` hours for the current user."""
+    u = str(ctx.uid())
+    t_now = time.time() if now is None else float(now)
+    cutoff = t_now + max(1.0, float(hours)) * 3600.0
+    best: dict[tuple[str, str], float] = {}
+    with _lock:
+        for p in _posts:
+            if p.get("user") != u or p.get("status") != "scheduled":
+                continue
+            due = float(p.get("due_at") or 0)
+            if due <= cutoff:
+                key = (str(p.get("job") or ""), str(p.get("clip") or ""))
+                if key[0] and key[1] and (key not in best or due < best[key]):
+                    best[key] = due
+    ordered = sorted(((jid, cid, d) for (jid, cid), d in best.items()), key=lambda x: x[2])
+    return ordered[: max(1, int(limit))]
+
+
 def _save():
     with _lock:
         _rebuild_open_index()
@@ -1418,11 +1454,160 @@ def _post(p):
     _save()
     _mirror(p)
     if p.get("status") == "posted":
+        from . import gdrive
         with ctx.as_user(p["user"]):
-            still_open = has_open_posts(p["job"], p["clip"])
+            earliest = earliest_open_due(p["job"], p["clip"])
+            still_open = earliest is not None
+            # If clip is already archived on Drive and has no imminent post, drop temporary local copy
+            if clip and clip.get("drive") and job and job.get("dir") and fname:
+                far_h = gdrive.effective_offload_hours()
+                if (not still_open) or (far_h > 0 and earliest > time.time() + far_h * 3600):
+                    try:
+                        (Path(job["dir"]) / "clips" / fname).unlink(missing_ok=True)
+                    except OSError:
+                        pass
         if not still_open:
-            from . import gdrive
             gdrive.on_clip_posted(p["user"], p["job"], p["clip"])
+        else:
+            gdrive.notify_user(p["user"])
+
+
+def preschedule_youtube_ahead(max_uploads: int = 2, min_ahead_hours: float = 4.0,
+                              max_ahead_days: int = 14, daily_quota_ceiling: int = 6) -> dict:
+    """Pre-upload future scheduled YouTube posts using YouTube Data API v3 native `status.publishAt`,
+    respecting the daily API quota ceiling (~6 uploads/day on default 10,000-unit quota) and series order."""
+    from . import brain, covers, gdrive
+    now_t = time.time()
+    today_str = _day(now_t)
+    max_uploads = max(1, min(6, int(max_uploads or 2)))
+    min_due = now_t + max(0.5, float(min_ahead_hours or 4.0)) * 3600.0
+    max_due = now_t + max(1.0, float(max_ahead_days or 14)) * 86400.0
+
+    # Count YouTube uploads already spent today (posted today OR pre-scheduled today)
+    yt_spent_today = sum(
+        1 for x in _mine()
+        if x.get("platform") == "youtube"
+        and x.get("status") in ("posted", "posting")
+        and _day(x.get("posted_at") or x.get("due_at") or 0) == today_str
+    )
+    remaining_budget = max(0, int(daily_quota_ceiling) - yt_spent_today)
+    budget = min(max_uploads, remaining_budget)
+    if budget <= 0:
+        return {
+            "uploaded": 0,
+            "skipped": 0,
+            "quota_used_today": yt_spent_today,
+            "quota_ceiling": daily_quota_ceiling,
+            "message": f"Cota diária segura do YouTube atingida ({yt_spent_today}/{daily_quota_ceiling} uploads hoje).",
+            "items": [],
+            "errors": [],
+        }
+
+    candidates = sorted(
+        (
+            p for p in _mine()
+            if p.get("platform") == "youtube"
+            and p.get("status") == "scheduled"
+            and min_due <= float(p.get("due_at") or 0) <= max_due
+        ),
+        key=lambda x: (float(x.get("due_at") or 0), x.get("created") or 0),
+    )
+
+    uploaded, skipped = 0, 0
+    done_items, errors = [], []
+    for p in candidates:
+        if uploaded >= budget:
+            break
+        if _series_blocked(p):
+            skipped += 1
+            continue
+        job = jobs.get(p.get("job"))
+        clip = next((c for c in (job or {}).get("clips", []) if c.get("id") == p.get("clip")), None)
+        acc = accounts.get(p.get("account"))
+        if not job or not clip or clip.get("status") != "done" or not acc:
+            skipped += 1
+            continue
+        is_short = _is_short_post(p)
+        if not is_short and clip.get("has_music"):
+            skipped += 1
+            continue
+        fname = Path(str(clip.get("file") or "")).name
+        path = (Path(job["dir"]) / "clips" / fname) if fname else None
+        if (not path or not path.is_file()) and clip.get("drive"):
+            path = gdrive.ensure_local(job, clip)
+        if not path or not path.is_file():
+            skipped += 1
+            continue
+
+        with _lock:
+            if p.get("status") != "scheduled":
+                continue
+            p["status"] = "posting"
+        try:
+            creator = creators.get(job.get("creator")) or dict(creators.DEFAULTS, name="clips")
+            title = clip.get("title") or clip.get("hook") or "Clip"
+            yt_title = brain.normalize_natural_title(p.get("title") or title)
+            cap = _caption(clip, creator, "youtube")
+            yt_desc = (cap + "\n\n#Shorts") if is_short else cap
+            if is_short:
+                cov_def_v = covers.cover_file(job.get("creator"), wide=False)
+                if cov_def_v:
+                    dyn_cov = covers.ensure_short_clip_cover(job, clip, path, title=yt_title)
+                    if dyn_cov and covers.should_inject_first_frame(job.get("creator")):
+                        path = covers.ensure_short_first_frame_mp4(path, dyn_cov, clip, title=yt_title)
+                thumb_path = None
+            else:
+                cov_def = covers.cover_file(job.get("creator"), wide=True)
+                dyn_long_cov = covers.ensure_long_clip_cover(job, clip, path, title=yt_title) if cov_def else None
+                thumb_path = (
+                    dyn_long_cov
+                    or cov_def
+                    or ((Path(job["dir"]) / "clips" / Path(str(clip.get("cover") or "")).name) if clip.get("cover") else None)
+                )
+            yt_lang = clip.get("output_lang") or job.get("options", {}).get("output_lang") or config.OUTPUT_LANG
+            due_ts = float(p["due_at"])
+            rid, url = accounts.youtube_upload(
+                acc, path, yt_title, yt_desc, _caption_tags(clip, "youtube")[:15], "private",
+                is_short=is_short, thumb_path=thumb_path, lang=yt_lang, publish_at=due_ts,
+            )
+            with _lock:
+                p.update(
+                    status="posted",
+                    remote_id=rid,
+                    url=url,
+                    posted_at=time.time(),
+                    published_via="youtube_publish_at",
+                    scheduled_publish_at=due_ts,
+                    error=None,
+                )
+                _save()
+            _mirror(p)
+            uploaded += 1
+            done_items.append({"id": p["id"], "title": yt_title, "url": url, "publish_at": due_ts})
+            creators.log(p.get("creator"), f"Pré-agendado no YouTube (publishAt): {yt_title} -> {url}")
+            if not has_open_posts(p["job"], p["clip"]):
+                gdrive.on_clip_posted(p["user"], p["job"], p["clip"])
+            else:
+                gdrive.notify_user(p["user"])
+        except Exception as e:  # noqa: BLE001
+            err = str(e)[:260]
+            with _lock:
+                p["status"] = "scheduled"
+                p["error"] = err
+                _save()
+            errors.append(f"{p['id']}: {err}")
+            if "quotaexceeded" in err.lower() or "uploadlimitexceeded" in err.lower():
+                break
+
+    ctx.bump()
+    return {
+        "uploaded": uploaded,
+        "skipped": skipped,
+        "quota_used_today": yt_spent_today + uploaded,
+        "quota_ceiling": daily_quota_ceiling,
+        "items": done_items,
+        "errors": errors[:5],
+    }
 
 
 def _series_blocked(p) -> bool:

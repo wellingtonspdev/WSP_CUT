@@ -2109,6 +2109,34 @@ def gdrive_sweep():
     return {**res, "gdrive": gdrive.public_status(include_quota=False)}
 
 
+@app.post("/api/storage/cleanup")
+def storage_cleanup(request: Request, body: dict = Body(default={})):
+    _admin(request)
+    from . import storage
+    aggressive = bool(body.get("aggressive", True)) if isinstance(body, dict) else True
+    bloat = gdrive.cleanup_disk_bloat(ctx.uid(), aggressive=aggressive)
+    sw = gdrive.sweep_user(ctx.uid(), force=True) if gdrive.is_connected() else {"queued": 0, "hydrated": 0}
+    storage._used["at"] = 0
+    _disk.pop(ctx.uid(), None)
+    return {
+        **bloat,
+        "drive_queued": int(sw.get("queued") or 0),
+        "hydrated": int(sw.get("hydrated") or 0),
+        "storage": storage.info(_on_this_computer(request)),
+    }
+
+
+@app.post("/api/youtube/preschedule")
+def youtube_preschedule(request: Request, body: dict = Body(default={})):
+    _admin(request)
+    _throttle("ytpresched:" + ctx.uid(), 20, 600)
+    max_u = int((body or {}).get("max_uploads") or 2) if isinstance(body, dict) else 2
+    min_h = float((body or {}).get("min_ahead_hours") or 4.0) if isinstance(body, dict) else 4.0
+    max_d = int((body or {}).get("max_ahead_days") or 14) if isinstance(body, dict) else 14
+    res = posting.preschedule_youtube_ahead(max_uploads=max_u, min_ahead_hours=min_h, max_ahead_days=max_d)
+    return res
+
+
 @app.post("/api/gdrive/n8n-sync")
 def gdrive_n8n_sync(body: dict = Body(default={})):
     _throttle("gdn8n:" + ctx.uid(), 20, 600)

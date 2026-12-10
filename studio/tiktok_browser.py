@@ -69,6 +69,59 @@ def storage_state_path(uid: str) -> Path:
     return _user_root(uid) / "storage_state.json"
 
 
+def prune_cache(uid: str) -> int:
+    """Safely prune Chromium disk caches and giant TikTok Studio IndexedDB video blobs without
+    touching Network/Cookies, Local Storage or storage_state.json (keeps login intact)."""
+    if not uid:
+        return 0
+    if not _browser_lock.acquire(blocking=False):
+        return 0
+    freed = 0
+    try:
+        prof = _user_root(uid) / "profile"
+        if not prof.is_dir():
+            return 0
+        default_dir = prof / "Default"
+        targets = [
+            prof / "GrShaderCache",
+            prof / "ShaderCache",
+            prof / "GraphiteDawnCache",
+            default_dir / "Cache",
+            default_dir / "Code Cache",
+            default_dir / "GPUCache",
+            default_dir / "DawnGraphiteCache",
+            default_dir / "DawnWebGPUCache",
+            default_dir / "Service Worker" / "CacheStorage",
+        ]
+        # TikTok Studio stores uploaded video blobs inside IndexedDB/*.indexeddb.blob (can reach 8+ GB)
+        idb_dir = default_dir / "IndexedDB"
+        if idb_dir.is_dir():
+            for child in list(idb_dir.iterdir()):
+                if child.is_dir() and child.name.endswith(".indexeddb.blob"):
+                    targets.append(child)
+        for t in targets:
+            if not t.exists():
+                continue
+            for root, dirs, files in os.walk(t, topdown=False):
+                for fn in files:
+                    fp = Path(root) / fn
+                    try:
+                        sz = fp.stat().st_size
+                        fp.unlink()
+                        freed += sz
+                    except OSError:
+                        pass
+                for dn in dirs:
+                    dp = Path(root) / dn
+                    try:
+                        dp.rmdir()
+                    except OSError:
+                        pass
+    finally:
+        _browser_lock.release()
+    return freed
+
+
 def _read_state(uid: str) -> dict:
     p = state_path(uid)
     if not p.is_file():
@@ -821,6 +874,10 @@ def check_session(uid: str) -> dict:
                     ctx.close()
                 except Exception:  # noqa: BLE001
                     pass
+            try:
+                prune_cache(uid)
+            except Exception:  # noqa: BLE001
+                pass
     return status(uid)
 
 
@@ -1105,3 +1162,7 @@ def upload_video(uid: str, path: Path, caption: str, privacy: str = "public",
                     ctx.close()
                 except Exception:  # noqa: BLE001
                     pass
+            try:
+                prune_cache(uid)
+            except Exception:  # noqa: BLE001
+                pass

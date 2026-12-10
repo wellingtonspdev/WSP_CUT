@@ -32,6 +32,9 @@ DEFAULTS = {
     "expires": 0.0,
     "auto_after_post": True,
     "auto_days": 3,
+    "offload_far_hours": 48,
+    "prefetch_hours": 24,
+    "clean_raw_hours": 24,
     "n8n_enabled": False,
     "n8n_root": "PeakCut_N8N",
     "n8n_days_ahead": 2,
@@ -171,6 +174,16 @@ def _copy_cfg(data: dict) -> dict:
             n8n_days_ahead = DEFAULTS["n8n_days_ahead"]
     raw_n8n_root = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", str(src.get("n8n_root") or DEFAULTS["n8n_root"]).strip()).strip(" .")[:60]
     raw_n8n_keep = src.get("n8n_keep_local")
+
+    def _clamped_int(key: str, lo: int, hi: int) -> int:
+        v = src.get(key, DEFAULTS[key])
+        if v is None or isinstance(v, bool):
+            return DEFAULTS[key]
+        try:
+            return max(lo, min(hi, int(v)))
+        except (TypeError, ValueError):
+            return DEFAULTS[key]
+
     return {
         "connected": bool(src.get("connected", False)),
         "email": str(src.get("email") or ""),
@@ -179,6 +192,9 @@ def _copy_cfg(data: dict) -> dict:
         "expires": expires,
         "auto_after_post": DEFAULTS["auto_after_post"] if raw_auto_post is None else bool(raw_auto_post),
         "auto_days": auto_days,
+        "offload_far_hours": _clamped_int("offload_far_hours", 0, 720),
+        "prefetch_hours": _clamped_int("prefetch_hours", 0, 72),
+        "clean_raw_hours": _clamped_int("clean_raw_hours", 0, 720),
         "n8n_enabled": bool(src.get("n8n_enabled", False)),
         "n8n_root": raw_n8n_root or DEFAULTS["n8n_root"],
         "n8n_days_ahead": n8n_days_ahead,
@@ -519,6 +535,20 @@ def save_settings(patch: dict) -> dict:
             clean_root = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", str(patch["n8n_root"]).strip()).strip(" .")[:60]
             if clean_root:
                 cfg["n8n_root"] = clean_root
+        for k_int, lo, hi, msg in (
+            ("offload_far_hours", 0, 720, "Choose offload horizon between 0 and 720 hours."),
+            ("prefetch_hours", 0, 72, "Choose pre-fetch horizon between 0 and 72 hours."),
+            ("clean_raw_hours", 0, 720, "Choose raw cleanup delay between 0 and 720 hours."),
+        ):
+            if k_int in patch:
+                rv = patch[k_int]
+                if isinstance(rv, bool):
+                    raise ValueError(msg)
+                try:
+                    iv = int(rv)
+                except (TypeError, ValueError) as e:
+                    raise ValueError(msg) from e
+                cfg[k_int] = max(lo, min(hi, iv))
         _save(cfg)
     ctx.bump()
     return public_status(include_quota=False)
@@ -594,6 +624,36 @@ def queued_for_me() -> int:
         return sum(1 for item in _inflight if item[0] == u)
 
 
+def effective_offload_hours(cfg: dict | None = None) -> int:
+    """Hours before due_at during which a scheduled clip stays hot on SSD.
+    Automatically tightens to 18h when free disk drops below 25 GB."""
+    c = cfg if isinstance(cfg, dict) else _cfg()
+    h = int(c.get("offload_far_hours", DEFAULTS["offload_far_hours"]))
+    if h <= 0:
+        return 0
+    try:
+        import shutil
+        free_gb = shutil.disk_usage(config.DATA_DIR).free / 1e9
+        if free_gb < 25.0:
+            return min(h, 18)
+    except OSError:
+        pass
+    return h
+
+
+def _is_hot_open(jid: str, cid: str, now_ts: float, cfg: dict | None = None) -> bool:
+    """True when the clip has an open post that must stay hot on local SSD (within offload_far_hours,
+    or anytime if far-queue offload is disabled)."""
+    from . import posting
+    earliest = posting.earliest_open_due(jid, cid)
+    if earliest is None:
+        return False
+    far_h = effective_offload_hours(cfg)
+    if far_h <= 0:
+        return True
+    return earliest <= now_ts + far_h * 3600.0
+
+
 def public_status(include_quota: bool = True) -> dict:
     cfg = _cfg()
     conn = bool(cfg.get("connected") and cfg.get("refresh_token"))
@@ -604,6 +664,10 @@ def public_status(include_quota: bool = True) -> dict:
         "email": cfg.get("email", "") if conn else "",
         "auto_after_post": bool(cfg.get("auto_after_post", True)),
         "auto_days": int(cfg.get("auto_days", 3)),
+        "offload_far_hours": int(cfg.get("offload_far_hours", DEFAULTS["offload_far_hours"])),
+        "effective_offload_hours": effective_offload_hours(cfg),
+        "prefetch_hours": int(cfg.get("prefetch_hours", DEFAULTS["prefetch_hours"])),
+        "clean_raw_hours": int(cfg.get("clean_raw_hours", DEFAULTS["clean_raw_hours"])),
         "n8n_enabled": bool(cfg.get("n8n_enabled", False)),
         "n8n_root": str(cfg.get("n8n_root") or DEFAULTS["n8n_root"]),
         "n8n_days_ahead": int(cfg.get("n8n_days_ahead", DEFAULTS["n8n_days_ahead"])),
@@ -1311,7 +1375,7 @@ def ensure_local(job: dict, clip: dict) -> Path | None:
                 tmp.unlink(missing_ok=True)
                 return None
             _atomic_replace(tmp, dest)
-            sweep_cache()
+            sweep_cache(max_age=max(CACHE_TTL, 36 * 3600))
             return dest
         except Exception:  # noqa: BLE001
             return None
@@ -1474,7 +1538,7 @@ def archive_one(uid: str, jid: str, cid: str, manual: bool = False) -> str:
                         _attempts.pop(key, None)
                 return "skipped"
 
-            if not manual and posting.has_open_posts(jid, cid):
+            if not manual and _is_hot_open(jid, cid, time.time(), cfg):
                 return "skipped"
 
             fname = Path(str(clip.get("file") or "")).name
@@ -1620,19 +1684,181 @@ def archive_one(uid: str, jid: str, cid: str, manual: bool = False) -> str:
             ctx.bump(uid)
 
 
+def hydrate_upcoming(uid: str, now: float = None, limit: int = 12) -> dict:
+    """Pre-download clips from Google Drive into drive_cache when their scheduled post is within prefetch_hours."""
+    from . import jobs, posting
+    if not uid:
+        return {"hydrated": 0, "already_ready": 0, "errors": 0}
+    with ctx.as_user(uid):
+        cfg = _cfg()
+        pref_h = int(cfg.get("prefetch_hours", DEFAULTS["prefetch_hours"]))
+        if pref_h <= 0 or not (cfg.get("connected") and cfg.get("refresh_token")):
+            return {"hydrated": 0, "already_ready": 0, "errors": 0}
+        now_ts = float(now) if now is not None else time.time()
+        upcoming = posting.upcoming_drive_clips(hours=pref_h, limit=limit, now=now_ts)
+        hydrated = already = errs = 0
+        for jid, cid, _due in upcoming:
+            job = jobs.get(jid)
+            clip = next((c for c in (job or {}).get("clips", []) if c.get("id") == cid), None)
+            if not job or not clip or clip.get("status") != "done":
+                continue
+            fname = Path(str(clip.get("file") or "")).name
+            if fname and job.get("dir") and (Path(job["dir"]) / "clips" / fname).is_file():
+                already += 1
+                continue
+            if not clip.get("drive"):
+                continue
+            got = ensure_local(job, clip)
+            if got and got.is_file():
+                hydrated += 1
+            else:
+                errs += 1
+        return {"hydrated": hydrated, "already_ready": already, "errors": errs}
+
+
+def cleanup_disk_bloat(uid: str, now: float = None, aggressive: bool = False) -> dict:
+    """Safely reclaim SSD space without losing any rendered clip or active login session:
+    1. Removes redundant `clipXXX.src*` raw slices for finished clips (already rendered to .mp4 or on Drive).
+    2. Removes raw source/live recording files on finished jobs (`status == 'done'`) with zero pending renders.
+    3. Prunes TikTok Chromium caches & giant IndexedDB video blobs (preserving Cookies/login)."""
+    from . import jobs, storage, tiktok_browser
+    if not uid:
+        return {"freed_bytes": 0, "freed_gb": 0.0, "src_removed": 0, "raw_removed": 0, "tt_cache_bytes": 0}
+    with ctx.as_user(uid):
+        cfg = _cfg()
+        raw_h = int(cfg.get("clean_raw_hours", DEFAULTS["clean_raw_hours"]))
+        now_ts = float(now) if now is not None else time.time()
+        if not aggressive and raw_h <= 0:
+            return {"freed_bytes": 0, "freed_gb": 0.0, "src_removed": 0, "raw_removed": 0, "tt_cache_bytes": 0}
+        min_age = 0.0 if aggressive else raw_h * 3600.0
+        freed = 0
+        src_removed = 0
+        raw_removed = 0
+        raw_exts = {".mp4", ".mkv", ".ts", ".webm", ".mov", ".m4a", ".wav", ".mp3", ".flv"}
+
+        for j in jobs.list_jobs():
+            if j.get("status") != "done" or not j.get("dir"):
+                continue
+            clips = j.get("clips") or []
+            if any(c.get("status") in ("queued", "rendering") for c in clips):
+                continue
+            jdir = Path(j["dir"])
+            if not jdir.is_dir():
+                continue
+            j_age = now_ts - float(j.get("created") or now_ts)
+            job_dirty = False
+
+            # 1. Remove redundant .src* slices for clips whose final .mp4 is already on SSD or on Drive
+            clips_dir = jdir / "clips"
+            if clips_dir.is_dir():
+                for c in clips:
+                    cid = c.get("id") or ""
+                    if not cid or c.get("status") != "done":
+                        continue
+                    c_age = now_ts - float(c.get("made_at") or j.get("created") or now_ts)
+                    if c_age < min_age:
+                        continue
+                    fname = Path(str(c.get("file") or "")).name
+                    has_final = bool(c.get("drive")) or (bool(fname) and (clips_dir / fname).is_file())
+                    if not has_final:
+                        continue
+                    for extra in list(clips_dir.glob(f"{cid}.src*")):
+                        if extra.is_file():
+                            try:
+                                sz = extra.stat().st_size
+                                extra.unlink()
+                                freed += sz
+                                src_removed += 1
+                            except OSError:
+                                pass
+                    if c.get("src"):
+                        with jobs._lock:
+                            c.pop("src", None)
+                            if j.get("kind") != "live":
+                                c.pop("src_offset", None)
+                                c.pop("src_end", None)
+                            job_dirty = True
+
+            # 2. Remove finished raw video/live recording files outside clips/ when all valid clips are done
+            valid = [c for c in clips if c.get("status") != "error"]
+            all_done = bool(valid) and all(
+                c.get("status") == "done" and (
+                    bool(c.get("drive")) or (bool(c.get("file")) and (clips_dir / Path(str(c.get("file"))).name).is_file())
+                )
+                for c in valid
+            )
+            if j_age >= min_age and all_done:
+                for r_root, _dirs, files in os.walk(jdir):
+                    rpath = Path(r_root)
+                    if rpath.name == "clips":
+                        continue
+                    for fn in files:
+                        fp = rpath / fn
+                        if fp.suffix.lower() not in raw_exts or fp.name in ("job.json", "words.json"):
+                            continue
+                        try:
+                            sz = fp.stat().st_size
+                            fp.unlink()
+                            freed += sz
+                            raw_removed += 1
+                        except OSError:
+                            pass
+                with jobs._lock:
+                    if j.get("source_path") and not Path(str(j["source_path"])).exists():
+                        j["source_path"] = ""
+                        job_dirty = True
+                    if isinstance(j.get("source"), dict) and j["source"].get("path") and not Path(str(j["source"]["path"])).exists():
+                        j["source"]["path"] = ""
+                        job_dirty = True
+
+            if job_dirty:
+                jobs.save(j)
+
+        tt_freed = 0
+        try:
+            tt_freed = tiktok_browser.prune_cache(uid)
+            freed += tt_freed
+        except Exception:  # noqa: BLE001
+            pass
+
+        if freed > 0:
+            storage._used["at"] = 0
+            ctx.bump(uid)
+        return {
+            "freed_bytes": freed,
+            "freed_gb": round(freed / 1e9, 2),
+            "src_removed": src_removed,
+            "raw_removed": raw_removed,
+            "tt_cache_bytes": tt_freed,
+        }
+
+
 def sweep_user(uid: str, now: float = None, force: bool = False) -> dict:
     from . import jobs, posting, storage
     if not uid:
-        return {"queued": 0, "cleaned": 0}
+        return {"queued": 0, "cleaned": 0, "hydrated": 0, "freed_gb": 0.0}
     with ctx.as_user(uid):
         cfg = _cfg()
         if not (cfg["connected"] and cfg["refresh_token"]):
-            return {"queued": 0, "cleaned": 0}
+            return {"queued": 0, "cleaned": 0, "hydrated": 0, "freed_gb": 0.0}
         now_ts = float(now) if now is not None else time.time()
         days = int(cfg["auto_days"])
+        far_h = effective_offload_hours(cfg)
         queued = 0
         cleaned = 0
         unlinked_leftover = False
+
+        # Pre-download any archived clips scheduled within the next prefetch_hours (24h)
+        hyd = hydrate_upcoming(uid, now=now_ts, limit=12)
+
+        # Clean redundant .src slices, old raw recordings and TikTok browser cache when aged (or disk low)
+        low_disk = False
+        try:
+            import shutil
+            low_disk = (shutil.disk_usage(config.DATA_DIR).free / 1e9) < 25.0
+        except OSError:
+            pass
+        bloat = cleanup_disk_bloat(uid, now=now_ts, aggressive=bool(force and low_disk)) if (low_disk or int(cfg.get("clean_raw_hours", 24)) > 0) else {"freed_gb": 0.0}
 
         with _lock:
             due_retries = [
@@ -1652,7 +1878,7 @@ def sweep_user(uid: str, now: float = None, force: bool = False) -> dict:
                 if not cid or c.get("status") != "done":
                     continue
                 if c.get("drive"):
-                    if jdir and not posting.has_open_posts(jid, cid):
+                    if jdir and not _is_hot_open(jid, cid, now_ts, cfg):
                         clips_dir = jdir / "clips"
                         fname_d = Path(str(c.get("file") or "")).name
                         if fname_d:
@@ -1685,12 +1911,14 @@ def sweep_user(uid: str, now: float = None, force: bool = False) -> dict:
                 fname = Path(str(c.get("file") or "")).name
                 if not jdir or not fname or not (jdir / "clips" / fname).is_file():
                     continue
-                if posting.has_open_posts(jid, cid):
+                earliest = posting.earliest_open_due(jid, cid)
+                is_far_scheduled = bool(earliest is not None and far_h > 0 and earliest > now_ts + far_h * 3600.0)
+                if earliest is not None and not is_far_scheduled:
                     continue
                 posts_map = c.get("posts") if isinstance(c.get("posts"), dict) else {}
                 was_posted = any(isinstance(p, dict) and p.get("status") == "posted" for p in posts_map.values())
                 age_ok = days > 0 and (now_ts - float(c.get("made_at") or j.get("created") or now_ts)) >= days * 86400
-                if force or (cfg["auto_after_post"] and was_posted) or age_ok:
+                if force or is_far_scheduled or (cfg["auto_after_post"] and was_posted) or age_ok:
                     if enqueue_clip(uid, jid, cid, manual=force):
                         queued += 1
             if clean_job_source(j, now=now_ts, auto_days=days):
@@ -1708,12 +1936,18 @@ def sweep_user(uid: str, now: float = None, force: bool = False) -> dict:
             except Exception:  # noqa: BLE001
                 pass
 
-        return {"queued": queued, "cleaned": cleaned, "n8n_exported": n8n_exported}
+        return {
+            "queued": queued,
+            "cleaned": cleaned,
+            "hydrated": int(hyd.get("hydrated") or 0),
+            "freed_gb": float(bloat.get("freed_gb") or 0.0),
+            "n8n_exported": n8n_exported,
+        }
 
 
 def sweep_all(now: float = None) -> dict:
     from . import auth
-    sweep_cache()
+    sweep_cache(max_age=max(CACHE_TTL, 36 * 3600))
     total_q = 0
     total_c = 0
     for uid in auth.user_ids():
