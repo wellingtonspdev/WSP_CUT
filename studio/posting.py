@@ -1309,6 +1309,14 @@ def _caption(clip, creator, platform: str = ""):
 
 
 def _post(p):
+    # Idempotency guard: if this post already has a confirmed remote_id + url, never re-upload or overwrite with failed.
+    if p.get("remote_id") and p.get("url") and not p.get("manual_repost"):
+        p.update(status="posted", error=None)
+        if not p.get("posted_at"):
+            p["posted_at"] = time.time()
+        _save()
+        _mirror(p)
+        return
     job = jobs.get(p["job"])
     clip = next((c for c in job["clips"] if c["id"] == p["clip"]), None) if job else None
     acc = accounts.get(p["account"])
@@ -2078,8 +2086,12 @@ def retry(pid):
         p = next((p for p in _mine() if p["id"] == pid), None)
         if not p or p["status"] not in ("failed", "cancelled"):
             raise ValueError("Only failed or cancelled posts can be retried.")
-        p.update(status="scheduled", due_at=time.time(), tries=0, error=None)
-        _save()
+        if p.get("remote_id") and p.get("url"):
+            p.update(status="posted", error=None)
+            _save()
+        else:
+            p.update(status="scheduled", due_at=time.time(), tries=0, error=None)
+            _save()
     _mirror(p)
 
 
@@ -2275,6 +2287,9 @@ def start():
         for p in _posts:
             if p["status"] == "posting":  # interrupted mid-upload last time
                 p.update(status="failed", error="The studio closed during this upload. Check the account, then retry.")
+            elif p["status"] == "failed" and p.get("remote_id") and p.get("url"):
+                # Already confirmed published on the platform: heal stale failed status
+                p.update(status="posted", error=None)
         _save()
     jobs.on_clip_ready.append(on_clip_ready)
     threading.Thread(target=_run, daemon=True).start()

@@ -1736,8 +1736,9 @@ def cleanup_disk_bloat(uid: str, now: float = None, aggressive: bool = False) ->
         raw_removed = 0
         raw_exts = {".mp4", ".mkv", ".ts", ".webm", ".mov", ".m4a", ".wav", ".mp3", ".flv"}
 
+        from . import live
         for j in jobs.list_jobs():
-            if j.get("status") != "done" or not j.get("dir"):
+            if j.get("status") != "done" or not j.get("dir") or j.get("id") in live.SESSIONS:
                 continue
             clips = j.get("clips") or []
             if any(c.get("status") in ("queued", "rendering") for c in clips):

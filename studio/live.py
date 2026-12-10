@@ -159,6 +159,83 @@ class Session:
         self.facecam_checked = False  # the look is made once, even when it finds nothing
         self.ai_busy = 0.0            # when the AI check now running was started, 0 when none is
         self.long_ai_busy = 0.0       # when the long-form AI check now running was started, 0 when none is
+        self._pending_renders = 0     # queued or active _render() tasks across BOTH _live_q and _live_long_q
+        self._pinned_paths: set[str] = set()  # buffer segment paths currently being probed/concatenated
+        self._cleanup_requested = False
+        self._cleanup_started = False
+        self._cleanup_extra = None    # optional callback after buffer unlink (e.g. recover())
+        self._render_cv = threading.Condition(self.lock)
+
+    def _submit_render(self, clip, *, long_clip: bool = False):
+        """Queue clip._render on the right live worker while tracking active renders so buffer cleanup never races."""
+        with self.lock:
+            self._pending_renders += 1
+
+        def _run():
+            try:
+                self._render(clip)
+            finally:
+                trigger_cleanup = False
+                with self.lock:
+                    self._pending_renders = max(0, self._pending_renders - 1)
+                    self._render_cv.notify_all()
+                    if self._cleanup_requested and self._pending_renders == 0 and not self._cleanup_started:
+                        self._cleanup_started = True
+                        trigger_cleanup = True
+                if trigger_cleanup:
+                    threading.Thread(target=ctx.bind(self._run_cleanup), daemon=True, name="live-cleanup").start()
+
+        if long_clip:
+            jobs.submit_live_long(_run)
+        else:
+            jobs.submit_live(_run)
+
+    def _request_cleanup(self, on_done=None):
+        """Delete the rolling buffer only after ingest stops AND every queued/running short+long render finishes."""
+        trigger_now = False
+        with self.lock:
+            if on_done is not None:
+                self._cleanup_extra = on_done
+            self._cleanup_requested = True
+            if self._pending_renders == 0 and not self._cleanup_started:
+                self._cleanup_started = True
+                trigger_now = True
+        if trigger_now:
+            threading.Thread(target=ctx.bind(self._run_cleanup), daemon=True, name="live-cleanup").start()
+
+    def _run_cleanup(self):
+        """Safely unlink buffer files with Windows WinError 32 retry/backoff and guaranteed session teardown."""
+        try:
+            proc = self.proc
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.wait(timeout=10)
+                except Exception:  # noqa: BLE001
+                    pass
+            pending = [f for f in self.buf.glob("*") if f.is_file()]
+            delays = (0.0, 0.3, 0.6, 1.0, 1.5, 2.0)
+            for delay in delays:
+                if not pending:
+                    break
+                if delay > 0:
+                    time.sleep(delay)
+                still = []
+                for f in pending:
+                    try:
+                        f.unlink(missing_ok=True)
+                    except OSError:
+                        if f.exists():
+                            still.append(f)
+                pending = still
+            extra = self._cleanup_extra
+            if callable(extra):
+                try:
+                    extra()
+                except Exception:  # noqa: BLE001
+                    pass
+        finally:
+            self.finished = True
+            SESSIONS.pop(self.job["id"], None)
 
     def _ask_ai(self, window=None, why=None):
         """Ask the AI on its own thread, so a slow answer never stops the recording.
@@ -406,8 +483,24 @@ class Session:
             if self.settings.get("long_enabled"):
                 keep_min = max(keep_min, int(self.settings.get("long_max_len", 900)) // 60 + 15)
             keep_from = self.seg_clock - keep_min * 60
+            # Never prune buffer segments still needed by any queued/rendering clip that has not materialized .src yet
+            for cl in self.job.get("clips") or ():
+                if cl.get("status") in ("queued", "rendering"):
+                    src_p = cl.get("src")
+                    if not (src_p and Path(str(src_p)).is_file()):
+                        cl_need = float(cl.get("start") or 0.0) - PAD - 12.0
+                        if cl_need < keep_from:
+                            keep_from = cl_need
             while self.segments and self.segments[0][2] < keep_from:
-                self.segments.pop(0)[0].unlink(missing_ok=True)
+                seg_path = self.segments[0][0]
+                if str(seg_path) in self._pinned_paths:
+                    break
+                try:
+                    seg_path.unlink(missing_ok=True)
+                    self.segments.pop(0)
+                except OSError:
+                    # Windows WinError 32: ffmpeg/ffprobe still holds a handle; retry on next scan
+                    break
 
     # ---------------------------------------------------------------- chat (Twitch only)
     def _chat(self, channel):
@@ -735,7 +828,7 @@ class Session:
                      status="queued", version=0, made_at=time.time())
             self.job["clips"].append(c)
         jobs.save(self.job)
-        jobs.submit_live(lambda: self._render(c))
+        self._submit_render(c, long_clip=False)
 
     def _finalize_long(self):
         """At stream end (before buffer cleanup), build a 16:9 compilation or block from whatever is still in buffer."""
@@ -950,7 +1043,7 @@ class Session:
         with self.lock:
             self.job["clips"].append(c)
         jobs.save(self.job)
-        jobs.submit_live_long(lambda: self._render(c))
+        self._submit_render(c, long_clip=True)
 
     def _derive_shorts_from_long(self, long_clip):
         """Top-down derivation: extract cohesive Shorts and/or Part 1/2/3 micro-series from a finished 10-20 min live long clip."""
@@ -1085,27 +1178,34 @@ class Session:
             if self.ended or (self.segments and self.segments[-1][2] >= clip["end"] + 1):
                 break
             time.sleep(1)
+        pinned: list[str] = []
         with self.lock:
             segs = [s for s in self.segments if s[2] > clip["start"] - PAD and s[1] < clip["end"] + PAD and s[0].exists()]
+            if segs and segs[0][1] <= clip["start"] + 2:
+                pinned = [str(s[0]) for s in segs]
+                self._pinned_paths.update(pinned)
         if not segs or segs[0][1] > clip["start"] + 2:
             clip.update(status="error", error="That part of the stream is no longer in the buffer.")
             jobs.save(self.job)
             return
-        if "width" not in self.job:
-            meta = media.probe(segs[0][0])
-            self.job.update(width=meta["width"], height=meta["height"])
         lst = self.dir / "clips" / f"{clip['id']}.txt"
-        lst.write_text("".join(f"file '{s[0].as_posix()}'\n" for s in segs), encoding="utf-8")
         src = self.dir / "clips" / f"{clip['id']}.src.ts"
         try:
+            lst.write_text("".join(f"file '{s[0].as_posix()}'\n" for s in segs), encoding="utf-8")
             media.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
                        "-c", "copy", str(src)])
+            if "width" not in self.job:
+                meta = media.probe(src)
+                self.job.update(width=meta["width"], height=meta["height"])
         except Exception as e:  # noqa: BLE001
             clip.update(status="error", error=media_safe(e))
             jobs.save(self.job)
             return
         finally:
             lst.unlink(missing_ok=True)
+            if pinned:
+                with self.lock:
+                    self._pinned_paths.difference_update(pinned)
         # Detect webcam once per stream for webcam shorts AND long YouTube thumbnails.
         if clip.get("layout") in render.WEBCAM_LAYOUTS or clip.get("clip_kind") == "long":
             if not self.facecam_checked:
@@ -1245,11 +1345,13 @@ class Session:
             if not busy:
                 time.sleep(2)
         failed = bool(self.job.get("error")) and not started
-        self.job.update(status="error" if failed else "done", stage="Could not record" if failed else self.end_note)
         try:
             (self.dir / "words.json").write_text(json.dumps(self.words, separators=(",", ":")), encoding="utf-8")
         except OSError:
             pass
+        if not failed:
+            self._finalize_long()
+        self.job.update(status="error" if failed else "done", stage="Could not record" if failed else self.end_note)
         jobs.save(self.job, urgent=True)
         creators.log(cid, f"Recording finished ({self.end_note.lower()}): {len(self.job['clips'])} clips, "
                           f"{round(self.samples / SR / 60)} min" if not failed else f"Recording failed: {self.job['error']}")
@@ -1257,17 +1359,10 @@ class Session:
         if failed:
             alerts.notify(f"recording failed for {self.job['source']['name']}: {self.job['error']}")
         else:
-            self._finalize_long()
             alerts.notify(f"recording finished for {self.job['source']['name']}: {len(self.job['clips'])} clips, "
                           f"{round(self.samples / SR / 60)} min.")
 
-        def cleanup():  # runs after any queued renders, then frees the buffer
-            for f in self.buf.glob("*"):
-                f.unlink(missing_ok=True)
-            self.finished = True
-            SESSIONS.pop(self.job["id"], None)
-
-        jobs.submit_live(cleanup)
+        self._request_cleanup()
 
 
 def recover(job):
@@ -1297,16 +1392,14 @@ def recover(job):
     s.n = len(job["clips"])
     todo = [k for k in job["clips"] if k.get("status") == "queued"]
     for k in todo:
-        jobs.submit_live(lambda k=k: s._render(k))
+        s._submit_render(k, long_clip=(k.get("clip_kind") == "long"))
 
-    def cleanup():
-        for f in s.buf.glob("*"):
-            f.unlink(missing_ok=True)
+    def _after_recover():
         job.pop("recover", None)
         jobs.save(job)
         creators.log(job["creator"], f"Finished {len(todo)} clip(s) from a recording interrupted by a restart")
 
-    jobs.submit_live(cleanup)
+    s._request_cleanup(on_done=_after_recover)
 
 
 def start_session(creator: dict, url=None) -> dict:

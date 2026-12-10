@@ -720,18 +720,24 @@ def _ig_resumable_container(base: str, uid: str, token: str, auth: dict, path: P
                                                        "caption": caption[:2200], "share_to_feed": "true"},
                             headers=auth, timeout=60), "Starting the Instagram upload").json()
     upload_uri = box.get("uri") or f"{IG_UPLOAD}/{box['id']}"
-    with path.open("rb") as f:
-        _check(httpx.post(upload_uri, content=f.read(),
-                          headers={"Authorization": f"OAuth {token}", "offset": "0",
-                                   "file_size": str(path.stat().st_size)}, timeout=900),
-               "Uploading to Instagram (posting from a computer needs a public https address)")
+    size = path.stat().st_size
+
+    def _stream():
+        with path.open("rb") as f:
+            while chunk := f.read(4 * 1024 * 1024):
+                yield chunk
+
+    _check(httpx.post(upload_uri, content=_stream(),
+                      headers={"Authorization": f"OAuth {token}", "offset": "0",
+                               "file_size": str(size), "Content-Type": "application/octet-stream"}, timeout=900),
+           "Uploading to Instagram (posting from a computer needs a public https address)")
     _poll_ig_container(base, box["id"], auth)
     return box["id"]
 
 
 def instagram_upload(acc, path: Path, caption: str, job_id: str = "", clip_name: str = "", cover_name: str = ""):
     """A Reel. Uses a verified HTTPS signed link (auto-healing expired Cloudflare quick tunnels) and falls back
-    automatically to direct resumable upload (rupload.facebook.com) if the tunnel is unreachable or Meta returns 2207077."""
+    automatically between direct resumable upload (rupload.facebook.com) and HTTPS tunnel on transient Meta errors."""
     token = _ig_token(acc)
     base = acc.get("api_base") or IG
     auth = {"Authorization": f"Bearer {token}"}
@@ -748,32 +754,57 @@ def instagram_upload(acc, path: Path, caption: str, job_id: str = "", clip_name:
                 pass
             else:
                 try:
-                    new_url = remote.acquire_tunnel(lease_key, timeout_sec=15.0)
+                    new_url = remote.acquire_tunnel(lease_key, timeout_sec=20.0)
                     ig_lease = lease_key
-                    use_public_url = bool(new_url.startswith("https://") and remote.tunnel_alive(new_url))
+                    alive = False
+                    if new_url.startswith("https://"):
+                        for _ in range(3):
+                            if remote.tunnel_alive(new_url, timeout_sec=4.0, use_cache=False):
+                                alive = True
+                                break
+                            time.sleep(2.0)
+                    use_public_url = alive
                 except Exception:  # noqa: BLE001
                     use_public_url = False
+
+    def _via_public_url() -> str:
+        media_form = {"media_type": "REELS", "video_url": clip_link(job_id, clip_name or path.name),
+                      "caption": caption[:2200], "share_to_feed": "true"}
+        if cover_name and (path.parent / cover_name).is_file():
+            media_form["cover_url"] = clip_link(job_id, cover_name)
+        box = _check(httpx.post(f"{base}/{uid}/media", data=media_form,
+                                headers=auth, timeout=60), "Starting the Instagram post").json()
+        _poll_ig_container(base, box["id"], auth)
+        return box["id"]
 
     box_id = ""
     try:
         if use_public_url:
-            media_form = {"media_type": "REELS", "video_url": clip_link(job_id, clip_name or path.name),
-                          "caption": caption[:2200], "share_to_feed": "true"}
-            if cover_name and (path.parent / cover_name).is_file():
-                media_form["cover_url"] = clip_link(job_id, cover_name)
             try:
-                box = _check(httpx.post(f"{base}/{uid}/media", data=media_form,
-                                        headers=auth, timeout=60), "Starting the Instagram post").json()
-                _poll_ig_container(base, box["id"], auth)
-                box_id = box["id"]
+                box_id = _via_public_url()
             except RuntimeError as e:
                 err_l = str(e).lower()
-                if not path.is_file() or not any(k in err_l for k in ("2207077", "2207003", "2207052", "error code 0", "took too long")):
+                if not path.is_file() or not any(k in err_l for k in ("2207077", "2207003", "2207052", "error code 0", "took too long", "processingfailed")):
                     raise
                 # Meta could not fetch video_url (e.g. Cloudflare edge/DNS hiccup): retry via direct resumable upload
                 box_id = _ig_resumable_container(base, uid, token, auth, path, caption)
         else:
-            box_id = _ig_resumable_container(base, uid, token, auth, path, caption)
+            try:
+                box_id = _ig_resumable_container(base, uid, token, auth, path, caption)
+            except RuntimeError as e:
+                err_l = str(e).lower()
+                if not (job_id and ("processingfailed" in err_l or "(400)" in err_l)):
+                    raise
+                # Resumable upload rejected (400 ProcessingFailedError): retry once via fresh HTTPS tunnel if available
+                from . import remote
+                if not remote._find_cloudflared():
+                    raise
+                lease_key = ig_lease or f"ig:{job_id}:{clip_name or path.name}"
+                new_url = remote.acquire_tunnel(lease_key, timeout_sec=20.0)
+                ig_lease = lease_key
+                if not (new_url.startswith("https://") and remote.tunnel_alive(new_url, timeout_sec=4.0, use_cache=False)):
+                    raise
+                box_id = _via_public_url()
     finally:
         if ig_lease:
             from . import remote
