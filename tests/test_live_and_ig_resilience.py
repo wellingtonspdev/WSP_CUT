@@ -17,7 +17,7 @@ os.environ["DATABASE_URL"] = ""
 os.environ["PEAKCUT_ACCOUNTS"] = "0"
 os.environ["PEAKCUT_FETCH_MODEL"] = "0"
 
-from studio import accounts, auth, config, creators, ctx, db, gdrive, jobs, live, media, posting, remote  # noqa: E402
+from studio import accounts, ai, auth, config, creators, ctx, db, gdrive, jobs, live, media, posting, remote  # noqa: E402
 
 db.init()
 jobs.start()
@@ -233,10 +233,46 @@ def test_instagram_resumable_and_idempotency() -> None:
               already["status"] == "posted" and already["error"] is None, str(already))
 
 
+def test_ai_openrouter_rankings_and_deprioritization() -> None:
+    # Dead ernie-5.5:free must no longer appear in OpenRouter free rankings
+    for pool_name, pool in (
+        ("HEAVY", ai.OPENROUTER_FREE_HEAVY),
+        ("FAST", ai.OPENROUTER_FREE_FAST),
+        ("VOICE", ai.OPENROUTER_FREE_VOICE),
+    ):
+        check(f"OPENROUTER_FREE_{pool_name} excludes dead ernie-5.5:free",
+              "baidu/ernie-5.5-flash-preview:free" not in pool, str(pool))
+
+    # Health-aware deprioritization moves failing/404/timeout models behind healthy ones
+    ai.save(
+        "openrouter",
+        [
+            "nvidia/nemotron-3.5-super-vl:free",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "meta/muse-ember-1.1:free",
+            "openrouter/free",
+        ],
+        new_key="sk-or-test-key-1234567890",
+    )
+    cfg = ai._cfg_for("openrouter")
+    ai.record_health("openrouter", "nvidia/nemotron-3.5-super-vl:free", False, 15000, error=RuntimeError("Wall-clock timeout (15.0s) exceeded"), cfg=cfg)
+    ai.record_health("openrouter", "meta/muse-ember-1.1:free", False, 50, error=RuntimeError("HTTP 404 model not found"), cfg=cfg)
+    ai.record_health("openrouter", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", True, 1100, cfg=cfg)
+    ai.record_health("openrouter", "openrouter/free", True, 1200, cfg=cfg)
+
+    ordered = [m for _p, m in ai.targets("clip_find")]
+    check("healthy models come BEFORE timeout and 404 models",
+          ordered[:2] == ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "openrouter/free"]
+          and ordered[2] == "nvidia/nemotron-3.5-super-vl:free"
+          and ordered[3] == "meta/muse-ember-1.1:free",
+          str(ordered))
+
+
 if __name__ == "__main__":
-    print("=== Live Buffer, WinError 32 & Instagram Resilience Tests ===")
+    print("=== Live Buffer, WinError 32, Instagram & AI Resilience Tests ===")
     test_live_cleanup_waits_for_long_render()
     test_scan_segments_protects_queued_clips_and_winerror32()
     test_instagram_resumable_and_idempotency()
+    test_ai_openrouter_rankings_and_deprioritization()
     print(f"\nResult: {PASS} passed, {FAIL} failed")
     sys.exit(1 if FAIL else 0)

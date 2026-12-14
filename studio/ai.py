@@ -29,7 +29,7 @@ PROVIDERS = {
     "openai": ("OpenAI", "https://api.openai.com/v1", "openai", "https://platform.openai.com/api-keys", "gpt-4o-mini"),
     "xai": ("Grok", "https://api.x.ai/v1", "openai", "https://console.x.ai", "grok-4"),
     "groq": ("Groq", "https://api.groq.com/openai/v1", "openai", "https://console.groq.com/keys", "llama-3.3-70b-versatile"),
-    "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1", "openai", "https://openrouter.ai/keys", "nvidia/nemotron-3-ultra-550b-a55b:free"),
+    "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1", "openai", "https://openrouter.ai/keys", "nvidia/nemotron-3.5-super-vl:free"),
     "anthropic": ("Claude", "https://api.anthropic.com/v1", "anthropic", "https://console.anthropic.com", ""),
     "ollama": ("Ollama (on this machine)", "http://127.0.0.1:11434/v1", "openai", "https://ollama.com", "llama3.1"),
     "custom": ("Custom (OpenAI-compatible)", "", "openai", "", ""),
@@ -37,38 +37,37 @@ PROVIDERS = {
 ALIASES = {"google": "gemini", "grok": "xai", "claude": "anthropic", "local": "ollama"}
 NO_KEY = {"ollama", "custom"}       # a model running on your own machine needs no key
 
-# Task-specialized free model rankings on OpenRouter (550B flagship for editorial/copy, VL for vision/fast JSON).
+# Task-specialized free model rankings on OpenRouter (fast verified VL + reasoning + fallback router;
+# avoids discontinued ernie-5.5:free 404 and slow >35s ultra-550b:free stalls).
 OPENROUTER_FREE_HEAVY = (
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3.5-super-vl:free",
-    "baidu/ernie-5.5-flash-preview:free",
+    "meta/muse-ember-1.1:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "openrouter/free",
 )
 OPENROUTER_FREE_FAST = (
-    "baidu/ernie-5.5-flash-preview:free",
-    "openrouter/free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "meta/muse-ember-1.1:free",
+    "openrouter/free",
 )
 OPENROUTER_FREE_VOICE = (
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "meta/muse-ember-1.1:free",
     "openrouter/free",
 )
 OPENROUTER_FREE_VISION = (
     "nvidia/nemotron-3.5-super-vl:free",
     "openrouter/free",
-    "dots-studio/dots-3-note-preview:free",
 )
 OPENROUTER_TEXT_ONLY_FREE = {
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
     "nvidia/nemotron-3.5-lightning:free",
+    "meta/muse-ember-1.1:free",
     "liquid/lfm-3-1.7b:free",
-    "recursive/flint-v1.0:free",
+    "recursive/flint-v1.1:free",
 }
 OPENROUTER_FREE_POOL = set(OPENROUTER_FREE_HEAVY) | set(OPENROUTER_FREE_VOICE) | set(OPENROUTER_FREE_VISION) | OPENROUTER_TEXT_ONLY_FREE
 
@@ -208,15 +207,44 @@ def _order_for_purpose(provider_id: str, ms: list[str], purpose: str) -> list[st
     return sorted(ms, key=lambda m: (rank.get(m, 99), ms.index(m)))
 
 
+def _deprioritize_unhealthy(provider_id: str, ms: list[str], slot: dict) -> list[str]:
+    """Keep recently-failing models (404, 429, timeout) at the back of the same provider's list so they
+    never burn the wall-clock timeout budget ahead of healthy models."""
+    if len(ms) <= 1:
+        return list(ms)
+    addr = slot.get("base_url") or PROVIDERS.get(provider_id, ("", ""))[1]
+    fp = _fp({"provider": provider_id, "address": addr, "key": slot.get("key", "")})
+    now = time.time()
+    d = _from_dashboard()
+    disk_health = d.get("health") if isinstance(d.get("health"), dict) else {}
+
+    def _penalty(model: str) -> int:
+        rec = _health.get((provider_id, model, fp)) or disk_health.get(f"{provider_id}|{model}|{fp}")
+        if not isinstance(rec, dict) or rec.get("state") != "error":
+            return 0
+        age = now - float(rec.get("at") or 0)
+        detail = str(rec.get("detail") or "").lower()
+        # Permanent model-not-found / 404 stays demoted for 1h; transient 429/timeout cools down for 10 min
+        if "404" in detail or "unavailable" in detail or "not found" in detail:
+            return 2 if age < 3600 else 0
+        return 1 if age < 600 else 0
+
+    return sorted(ms, key=lambda m: (_penalty(m), ms.index(m)))
+
+
 def targets(purpose: str = "") -> list[tuple[str, str]]:
     """Ordered (provider_id, model_id) pairs to try: primary models first, then fallback models if ready."""
     out = []
     c = current()
     if _slot_ready(c):
-        out.extend((c["provider"], m) for m in _order_for_purpose(c["provider"], c["models"], purpose))
+        ordered = _order_for_purpose(c["provider"], c["models"], purpose)
+        ordered = _deprioritize_unhealthy(c["provider"], ordered, c)
+        out.extend((c["provider"], m) for m in ordered)
     fb = fallback()
     if fb["ready"] and fb["provider"] != c["provider"]:
-        out.extend((fb["provider"], m) for m in _order_for_purpose(fb["provider"], fb["models"], purpose))
+        fb_ordered = _order_for_purpose(fb["provider"], fb["models"], purpose)
+        fb_ordered = _deprioritize_unhealthy(fb["provider"], fb_ordered, fb)
+        out.extend((fb["provider"], m) for m in fb_ordered)
     return out
 
 
