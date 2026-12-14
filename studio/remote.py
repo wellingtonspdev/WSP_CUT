@@ -493,7 +493,7 @@ def _active_tunnel_url() -> str:
     return _read_saved_tunnel().rstrip("/")
 
 
-def start_tunnel(timeout_sec: float = 12.0, *, force: bool = False) -> str:
+def start_tunnel(timeout_sec: float = 12.0, *, force: bool = False, protocol: str = "") -> str:
     """Launch a single Cloudflare Quick Tunnel to local port, persist URL, and update config.PUBLIC_URL."""
     global _tunnel_proc, _tunnel_url
     with _lock:
@@ -504,8 +504,11 @@ def start_tunnel(timeout_sec: float = 12.0, *, force: bool = False) -> str:
         if not bin_path:
             raise RuntimeError("cloudflared não encontrado neste computador.")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        cmd = [bin_path, "tunnel", "--url", f"http://127.0.0.1:{config.PORT}"]
+        if protocol:
+            cmd += ["--protocol", protocol]
         proc = subprocess.Popen(
-            [bin_path, "tunnel", "--url", f"http://127.0.0.1:{config.PORT}"],
+            cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -542,7 +545,7 @@ def start_tunnel(timeout_sec: float = 12.0, *, force: bool = False) -> str:
 
 
 def ensure_live_tunnel(timeout_sec: float = 15.0) -> str:
-    """Ensure a reachable HTTPS quick tunnel exists; auto-restart cloudflared if DNS/edge expired."""
+    """Ensure a reachable HTTPS quick tunnel exists; auto-restart cloudflared (with http2 fallback if QUIC stalls)."""
     cur = _active_tunnel_url()
     if cur.startswith("https://") and ".trycloudflare.com" not in cur.lower():
         _persist_public_url(cur)
@@ -550,7 +553,11 @@ def ensure_live_tunnel(timeout_sec: float = 15.0) -> str:
     if cur.startswith("https://") and tunnel_alive(cur, use_cache=False):
         _persist_public_url(cur)
         return cur
-    new_url = start_tunnel(timeout_sec=timeout_sec, force=True)
+    try:
+        new_url = start_tunnel(timeout_sec=timeout_sec, force=True)
+    except RuntimeError:
+        # Retry once over TCP/HTTP2 in case UDP/QUIC is blocked or congested (e.g. VPN / strict NAT)
+        new_url = start_tunnel(timeout_sec=max(float(timeout_sec), 20.0), force=True, protocol="http2")
     # Wait briefly for Cloudflare quick-tunnel DNS propagation
     for _ in range(12):
         if tunnel_alive(new_url, timeout_sec=3.0, use_cache=False):

@@ -268,11 +268,30 @@ def test_ai_openrouter_rankings_and_deprioritization() -> None:
           str(ordered))
 
 
+def test_remote_tunnel_http2_fallback() -> None:
+    calls = []
+
+    def _fake_start(timeout_sec=12.0, *, force=False, protocol=""):
+        calls.append((timeout_sec, force, protocol))
+        if not protocol:
+            raise RuntimeError("Não foi possível obter a URL do túnel Cloudflare no momento.")
+        return "https://http2-ok.trycloudflare.com"
+
+    with mock.patch.object(remote, "_active_tunnel_url", return_value=""), \
+         mock.patch.object(remote, "start_tunnel", side_effect=_fake_start), \
+         mock.patch.object(remote, "tunnel_alive", return_value=True):
+        got = remote.ensure_live_tunnel(timeout_sec=15.0)
+    check("ensure_live_tunnel retries with protocol='http2' when default QUIC fails",
+          got == "https://http2-ok.trycloudflare.com" and len(calls) == 2 and calls[0][2] == "" and calls[1][2] == "http2",
+          f"got={got} calls={calls}")
+
+
 if __name__ == "__main__":
-    print("=== Live Buffer, WinError 32, Instagram & AI Resilience Tests ===")
+    print("=== Live Buffer, WinError 32, Instagram, AI & Tunnel Resilience Tests ===")
     test_live_cleanup_waits_for_long_render()
     test_scan_segments_protects_queued_clips_and_winerror32()
     test_instagram_resumable_and_idempotency()
     test_ai_openrouter_rankings_and_deprioritization()
+    test_remote_tunnel_http2_fallback()
     print(f"\nResult: {PASS} passed, {FAIL} failed")
     sys.exit(1 if FAIL else 0)
