@@ -592,13 +592,13 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
     return clips, {"model": used_model, "tokens": tokens, "note": note}
 
 
-LONG_HEAD = """You are an editor for high-retention long-form YouTube gaming and streaming videos (8 to 15 minutes).
+LONG_HEAD = """You are an editor for high-retention long-form YouTube gaming and streaming videos (15 to 20 minutes).
 Below is a timestamped transcript of a live stream from second {start:.0f} to {now:.0f}.
 
 Stream title: {title}
 Channel: {uploader}
 
-Pick at most 1 complete, self-contained long segment lasting {min_len} to {max_len} seconds (sweet spot: 480-780s of dense action/commentary) with a clear narrative arc (immediate action hook -> escalating tension/discovery -> full payoff).
+Pick at most 1 complete, self-contained long segment lasting {min_len} to {max_len} seconds (sweet spot: 900-1200s / 15-20 min of dense action/commentary) with a clear narrative arc (immediate action hook -> escalating tension/discovery -> full payoff).
 Prioritize either:
 1) A cohesive MECHANICS, PHYSICS, BUGS & SECRETS SHOWCASE where the creator actively tests/explains surprising game mechanics, AI reactions, vehicles, or COMPLETE EASTER EGGS (full 4-step arc: clue/location -> activation -> reveal -> reaction — highest retention & Smart TV watch time), OR
 2) A COMPLETE TUTORIAL, GLITCH, RARE ITEM / WEAPON / SECRET CAR / MONEY METHOD SHOWCASE (step-by-step from setup to result), OR
@@ -615,9 +615,9 @@ If a mission is clearly still in progress at the end of the transcript, leave it
 """
 
 
-def find_long_clips(words, start, now, title="", uploader="", min_len=480, max_len=780, existing=(),
+def find_long_clips(words, start, now, title="", uploader="", min_len=900, max_len=1200, existing=(),
                     game=None, timeout=None, output_lang: str = "pt"):
-    """Pick a complete long-form YouTube segment (8-13 min sweet spot) from a live transcript."""
+    """Pick a complete long-form YouTube segment (15-20 min sweet spot) from a live transcript."""
     lines = make_lines(words)
     if len(lines) < 10 or now - start < min_len:
         return [], 0
@@ -682,7 +682,7 @@ CRITICAL COPYRIGHT / ADSENSE RULE: Check for ANY music, game radio song, backgro
 
 LONG_BLOCK_RULES = """
 Rules:
-- Each block is {min_len} to {max_len} seconds (sweet spot: 480-780s of dense gameplay/commentary; avoid slow 16+ min padding). Use the [seconds] values for start and end.
+- Each block is {min_len} to {max_len} seconds (sweet spot: 900-1200s / 15-20 min of dense gameplay/commentary; keep momentum high). Use the [seconds] values for start and end.
 - CRITICAL 5-10 SECOND HOOK RULE & 30-SECOND RETENTION: The FIRST 5 to 10 seconds (and up to 30s) MUST open immediately on active gameplay conflict, a surprising mechanic test, or energetic commentary in the creator's voice (ZERO slow wandering, menus, stream thank-yous/outros, audio/OBS glitches, dead air, or long untranslated English cutscenes with a silent streamer) and end at a complete sentence after the payoff.
 - score: 0-100, how strong the full episode is for YouTube.
 - title: at most 70 characters, concrete curiosity-driven YouTube title in NATURAL SENTENCE CASE (NEVER 100% ALL CAPS, NEVER repetitive "GTA 6: ..." prefix on every video) weaving the GAME + specific mechanic, mission, or discovery in strict target language (NEVER English titles on PT-BR output, NEVER vague "STREAMER REAGE" clichés, NEVER stream-meta like "SUBS BUGANDO" or "GLITCH NO ÁUDIO"; verify flawless spelling/accents).
@@ -738,9 +738,9 @@ def fallback_long_by_loudness(db, words, n, min_len, max_len, duration, game=Non
     return picks
 
 
-def find_long_blocks(words, db, duration, title="", uploader="", max_blocks=2, min_len=600, max_len=1200,
+def find_long_blocks(words, db, duration, title="", uploader="", max_blocks=2, min_len=900, max_len=1200,
                      log=print, game=None, output_lang: str = "pt"):
-    """Pick 10-20 min continuous 16:9 narrative blocks using 30-min overlapping transcript windows."""
+    """Pick 15-20 min continuous 16:9 narrative blocks using 30-min overlapping transcript windows."""
     z = loud_zscore(db)
     lines = make_lines(words, z)
     if not lines or duration < min_len:

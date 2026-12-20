@@ -277,8 +277,8 @@ class Session:
         st = self.settings
         now = self.t_done
         self.last_long_check = now
-        min_len = int(st.get("long_min_len", 600))
-        max_len = int(st.get("long_max_len", 900))
+        min_len = int(st.get("long_min_len", 900))
+        max_len = int(st.get("long_max_len", 1200))
         every_min = int(st.get("long_every_min", 20))
         ws = max(0.0, now - max(max_len + 120, every_min * 60 + 180))
         win = [w for w in self.words if ws <= w["s"] <= now]
@@ -481,7 +481,7 @@ class Session:
                     self.seg_clock += dur
             keep_min = self.settings["buffer_min"]
             if self.settings.get("long_enabled"):
-                keep_min = max(keep_min, int(self.settings.get("long_max_len", 900)) // 60 + 15)
+                keep_min = max(keep_min, int(self.settings.get("long_max_len", 1200)) // 60 + 15)
             keep_from = self.seg_clock - keep_min * 60
             # Never prune buffer segments still needed by any queued/rendering clip that has not materialized .src yet
             for cl in self.job.get("clips") or ():
@@ -836,7 +836,7 @@ class Session:
         long_mode = st.get("long_mode", "off")
         if long_mode not in ("block", "compile", "both"):
             return
-        long_min_len = int(st.get("long_min_len", 600))
+        long_min_len = int(st.get("long_min_len", 900))
         long_max_len = int(st.get("long_max_len", 1200))
         out_lang = st.get("output_lang", config.OUTPUT_LANG)
         with self.lock:
@@ -1326,9 +1326,9 @@ class Session:
                         self._ask_ai()
                 if not self.user_stopped and self.settings.get("long_enabled"):
                     long_every = int(self.settings.get("long_every_min", 20)) or 20
-                    if self.t_done >= int(self.settings.get("long_min_len", 600)) and (
+                    if self.t_done >= int(self.settings.get("long_min_len", 900)) and (
                         self.t_done - self.last_long_check >= long_every * 60
-                        or (self.ended and not busy and self.t_done - self.last_long_check >= int(self.settings.get("long_min_len", 600)))
+                        or (self.ended and not busy and self.t_done - self.last_long_check >= int(self.settings.get("long_min_len", 900)))
                     ):
                         self._ask_long_ai()
                 self._publish()

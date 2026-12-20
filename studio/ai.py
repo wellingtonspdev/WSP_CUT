@@ -38,23 +38,23 @@ ALIASES = {"google": "gemini", "grok": "xai", "claude": "anthropic", "local": "o
 NO_KEY = {"ollama", "custom"}       # a model running on your own machine needs no key
 
 # Task-specialized free model rankings on OpenRouter (fast verified VL + reasoning + fallback router;
-# avoids discontinued ernie-5.5:free 404 and slow >35s ultra-550b:free stalls).
+# avoids discontinued ernie-5.5:free & muse-ember-1.1:free 404s and slow >35s ultra-550b:free stalls).
 OPENROUTER_FREE_HEAVY = (
     "nvidia/nemotron-3.5-super-vl:free",
-    "meta/muse-ember-1.1:free",
+    "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "openrouter/free",
 )
 OPENROUTER_FREE_FAST = (
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3.5-super-vl:free",
-    "meta/muse-ember-1.1:free",
     "openrouter/free",
 )
 OPENROUTER_FREE_VOICE = (
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3.5-super-vl:free",
-    "meta/muse-ember-1.1:free",
     "openrouter/free",
 )
 OPENROUTER_FREE_VISION = (
@@ -65,7 +65,6 @@ OPENROUTER_TEXT_ONLY_FREE = {
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "nvidia/nemotron-3.5-lightning:free",
-    "meta/muse-ember-1.1:free",
     "liquid/lfm-3-1.7b:free",
     "recursive/flint-v1.1:free",
 }

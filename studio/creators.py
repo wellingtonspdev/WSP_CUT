@@ -22,7 +22,7 @@ DEFAULTS = {"name": "", "channel": "", "style": "bounce", "layout": "split_top",
             "trigger_words": "clip that, clip it, clipa isso",
             "autopost": False, "accounts": [], "post_min_score": 80, "post_gap_min": 90, "daily_cap": 12,
             "privacy": "public", "post_footer": "", "rate_per_1k": 0.0, "channels": {},
-            "long_enabled": False, "long_mode": "off", "long_min_len": 600, "long_max_len": 1200, "long_every_min": 20, "long_min_score": 78,
+            "long_enabled": False, "long_mode": "off", "long_min_len": 900, "long_max_len": 1200, "long_every_min": 20, "long_min_score": 78,
             "derive_shorts": True, "thumb_mode": "local",
             "cover_mode": "global", "cover_first_frame": True,
             "series_enabled": False, "series_only": False, "series_part_min": 65, "series_part_max": 88}

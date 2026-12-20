@@ -164,4 +164,34 @@ finally:
     import shutil
     shutil.rmtree(js_tmp.parent, ignore_errors=True)
 
+# 8. Launcher _shutdown_runtime is idempotent and stops live sessions cleanly; entrypoint uses os._exit
+import logging
+import threading
+import desktop.launcher as _launcher
+from studio import live as _live
+
+_fake_srv = type("Srv", (), {"should_exit": False})()
+_fake_thr = mock.MagicMock(spec=threading.Thread)
+_done_ev = threading.Event()
+_done_lk = threading.Lock()
+_fake_sess = mock.MagicMock()
+_orig_sessions = dict(_live.SESSIONS)
+_live.SESSIONS["_test_live_shutdown"] = _fake_sess
+try:
+    with mock.patch("studio.remote.stop_tunnel") as _st_tun, \
+         mock.patch("studio.voice_gateway.stop_voice_service") as _st_vg, \
+         mock.patch("studio.net.close") as _st_net:
+        first = _launcher._shutdown_runtime(logging.getLogger("test"), _fake_srv, _fake_thr, _done_ev, _done_lk)
+        second = _launcher._shutdown_runtime(logging.getLogger("test"), _fake_srv, _fake_thr, _done_ev, _done_lk)
+    check(first is True and second is False, "_shutdown_runtime is idempotent on repeated quit calls")
+    check(_fake_srv.should_exit is True and _fake_thr.join.called, "_shutdown_runtime exits uvicorn and joins server thread")
+    check(_st_tun.called and _st_vg.called and _st_net.called and _fake_sess.stop.called,
+          "_shutdown_runtime cleans up tunnel, voice service, http pool, and live sessions")
+finally:
+    _live.SESSIONS.clear()
+    _live.SESSIONS.update(_orig_sessions)
+
+launcher_src = (ROOT / "desktop" / "launcher.py").read_text(encoding="utf-8")
+check("os._exit(" in launcher_src, "desktop/launcher.py calls os._exit after shutdown to avoid executor zombie")
+
 print(f"\nALL {passed} DESKTOP CHECKS PASSED")

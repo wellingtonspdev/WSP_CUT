@@ -37,7 +37,8 @@ PLATFORM_PREF_DEFAULTS = {
     },
     "youtube": {
         "gap_min": 90,
-        "daily_cap": 12,
+        "daily_cap": 6,
+        "daily_quota_ceiling": 6,
         "min_score": 80,
         "hashtags": "",
         "cta": "Qual detalhe mais chamou sua atenção? Deixe nos comentários!",
@@ -54,6 +55,7 @@ PLATFORM_PREF_DEFAULTS = {
         "footer": "",
         "privacy": "public",
         "allow_long": False,
+        "auto_stories": True,
     },
 }
 QUEUE_DEFAULTS = {
@@ -350,6 +352,10 @@ def _clean_platform_prefs(cur: dict, patch: dict) -> dict:
             row["privacy"] = raw["privacy"]
         if "allow_long" in raw:
             row["allow_long"] = bool(raw["allow_long"])
+        if p == "instagram" and "auto_stories" in raw:
+            row["auto_stories"] = bool(raw["auto_stories"])
+        if p == "youtube" and "daily_quota_ceiling" in raw and raw["daily_quota_ceiling"] is not None:
+            row["daily_quota_ceiling"] = max(1, min(100, int(float(raw["daily_quota_ceiling"]))))
         if p == "tiktok" and raw.get("publish_mode") in ("browser", "hybrid", "api_inbox"):
             row["publish_mode"] = str(raw["publish_mode"])
         out[p] = row
@@ -715,10 +721,14 @@ def _poll_ig_container(base: str, box_id: str, auth: dict):
     raise RuntimeError("Instagram took too long to process the video.")
 
 
-def _ig_resumable_container(base: str, uid: str, token: str, auth: dict, path: Path, caption: str) -> str:
-    box = _check(httpx.post(f"{base}/{uid}/media", data={"media_type": "REELS", "upload_type": "resumable",
-                                                       "caption": caption[:2200], "share_to_feed": "true"},
-                            headers=auth, timeout=60), "Starting the Instagram upload").json()
+def _ig_resumable_container(base: str, uid: str, token: str, auth: dict, path: Path,
+                            caption: str = "", *, media_type: str = "REELS") -> str:
+    form = {"media_type": media_type, "upload_type": "resumable"}
+    if media_type == "REELS":
+        form["caption"] = caption[:2200]
+        form["share_to_feed"] = "true"
+    box = _check(httpx.post(f"{base}/{uid}/media", data=form, headers=auth, timeout=60),
+                 f"Starting the Instagram {media_type.lower()} upload").json()
     upload_uri = box.get("uri") or f"{IG_UPLOAD}/{box['id']}"
     size = path.stat().st_size
 
@@ -729,15 +739,82 @@ def _ig_resumable_container(base: str, uid: str, token: str, auth: dict, path: P
 
     _check(httpx.post(upload_uri, content=_stream(),
                       headers={"Authorization": f"OAuth {token}", "offset": "0",
-                               "file_size": str(size), "Content-Type": "application/octet-stream"}, timeout=900),
+                               "file_size": str(size), "Content-Length": str(size),
+                               "X-Entity-Length": str(size), "Content-Type": "application/octet-stream"}, timeout=900),
            "Uploading to Instagram (posting from a computer needs a public https address)")
     _poll_ig_container(base, box["id"], auth)
     return box["id"]
 
 
-def instagram_upload(acc, path: Path, caption: str, job_id: str = "", clip_name: str = "", cover_name: str = ""):
-    """A Reel. Uses a verified HTTPS signed link (auto-healing expired Cloudflare quick tunnels) and falls back
-    automatically between direct resumable upload (rupload.facebook.com) and HTTPS tunnel on transient Meta errors."""
+def _ig_story_slice(path: Path, max_sec: float = 58.0) -> tuple[Path, bool]:
+    """Instagram Stories Graph API allows up to 60s. Return (source_or_sliced_path, should_unlink)."""
+    import shutil
+    from . import media
+
+    try:
+        dur = float((media.probe(path) or {}).get("duration") or 0.0)
+    except Exception:  # noqa: BLE001
+        dur = 0.0
+    if dur <= 0.0 or dur <= 59.0:
+        return path, False
+    ff = shutil.which("ffmpeg")
+    if not ff or not path.is_file():
+        return path, False
+    config.TMP_DIR.mkdir(parents=True, exist_ok=True)
+    out = config.TMP_DIR / f"ig_story_{secrets.token_hex(6)}.mp4"
+    try:
+        media.run([
+            ff, "-y", "-i", str(path), "-t", f"{max_sec:.1f}",
+            "-vf", "scale='min(1080,iw)':-2",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "23",
+            "-c:a", "aac", "-b:a", "96k", "-ar", "44100", "-movflags", "+faststart",
+            str(out),
+        ], timeout=300)
+        if out.is_file() and out.stat().st_size > 0:
+            return out, True
+    except Exception:  # noqa: BLE001
+        pass
+    out.unlink(missing_ok=True)
+    return path, False
+
+
+def _ig_compact_copy(path: Path, max_bytes: int = 24_000_000) -> Path | None:
+    """Create a temporary <24 MB 720p yuv420p MP4 copy when Meta rejects a large/high-bitrate Reel upload."""
+    import shutil
+    from . import media
+
+    ff = shutil.which("ffmpeg")
+    if not ff or not path.is_file():
+        return None
+    try:
+        dur = float((media.probe(path) or {}).get("duration") or 0)
+    except Exception:  # noqa: BLE001
+        return None
+    if dur <= 1.0:
+        return None
+    v_kbps = max(500, min(2600, int(((max_bytes * 8) / dur - 96_000) / 1000)))
+    config.TMP_DIR.mkdir(parents=True, exist_ok=True)
+    out = config.TMP_DIR / f"ig_{secrets.token_hex(6)}.mp4"
+    try:
+        media.run([
+            ff, "-y", "-i", str(path),
+            "-vf", "scale='min(720,iw)':-2",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-b:v", f"{v_kbps}k", "-maxrate", f"{int(v_kbps * 1.25)}k", "-bufsize", f"{v_kbps * 2}k",
+            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
+            str(out),
+        ], timeout=600)
+        if out.is_file() and out.stat().st_size > 0:
+            return out
+    except Exception:  # noqa: BLE001
+        pass
+    out.unlink(missing_ok=True)
+    return None
+
+
+def _ig_publish_video(acc, path: Path, caption: str = "", *, media_type: str = "REELS",
+                      job_id: str = "", clip_name: str = "", cover_name: str = "") -> tuple[str, str]:
+    """Shared container creation, tunnel/resumable/compact fallback, polling and publish for REELS and STORIES."""
     token = _ig_token(acc)
     base = acc.get("api_base") or IG
     auth = {"Authorization": f"Bearer {token}"}
@@ -745,7 +822,7 @@ def instagram_upload(acc, path: Path, caption: str, job_id: str = "", clip_name:
 
     use_public_url = bool(config.PUBLIC_URL.startswith("https://") and job_id)
     ig_lease = ""
-    if job_id:
+    if job_id and media_type == "REELS":
         from . import remote
         is_permanent_https = config.PUBLIC_URL.startswith("https://") and ".trycloudflare.com" not in config.PUBLIC_URL.lower()
         if not is_permanent_https and (use_public_url or remote._find_cloudflared()):
@@ -764,48 +841,81 @@ def instagram_upload(acc, path: Path, caption: str, job_id: str = "", clip_name:
                                 break
                             time.sleep(2.0)
                     use_public_url = alive
+                    if not alive:
+                        try:
+                            remote.release_tunnel(ig_lease)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        ig_lease = ""
                 except Exception:  # noqa: BLE001
                     use_public_url = False
 
     def _via_public_url() -> str:
-        media_form = {"media_type": "REELS", "video_url": clip_link(job_id, clip_name or path.name),
-                      "caption": caption[:2200], "share_to_feed": "true"}
-        if cover_name and (path.parent / cover_name).is_file():
-            media_form["cover_url"] = clip_link(job_id, cover_name)
+        media_form = {"media_type": media_type, "video_url": clip_link(job_id, clip_name or path.name)}
+        if media_type == "REELS":
+            media_form["caption"] = caption[:2200]
+            media_form["share_to_feed"] = "true"
+            if cover_name and (path.parent / cover_name).is_file():
+                media_form["cover_url"] = clip_link(job_id, cover_name)
         box = _check(httpx.post(f"{base}/{uid}/media", data=media_form,
                                 headers=auth, timeout=60), "Starting the Instagram post").json()
         _poll_ig_container(base, box["id"], auth)
         return box["id"]
 
     box_id = ""
+    compact_path: Path | None = None
+
+    def _compact_resumable(orig_err: RuntimeError) -> str:
+        nonlocal compact_path
+        compact_path = _ig_compact_copy(path)
+        if compact_path is None:
+            raise orig_err
+        extra_kw = {"media_type": media_type} if media_type != "REELS" else {}
+        return _ig_resumable_container(base, uid, token, auth, compact_path, caption, **extra_kw)
+
     try:
-        if use_public_url:
+        if use_public_url and media_type == "REELS":
             try:
                 box_id = _via_public_url()
             except RuntimeError as e:
                 err_l = str(e).lower()
                 if not path.is_file() or not any(k in err_l for k in ("2207077", "2207003", "2207052", "error code 0", "took too long", "processingfailed")):
                     raise
-                # Meta could not fetch video_url (e.g. Cloudflare edge/DNS hiccup): retry via direct resumable upload
-                box_id = _ig_resumable_container(base, uid, token, auth, path, caption)
+                try:
+                    extra_kw = {"media_type": media_type} if media_type != "REELS" else {}
+                    box_id = _ig_resumable_container(base, uid, token, auth, path, caption, **extra_kw)
+                except RuntimeError as re_err:
+                    re_l = str(re_err).lower()
+                    if not ("processingfailed" in re_l or "(400)" in re_l):
+                        raise
+                    box_id = _compact_resumable(re_err)
         else:
             try:
-                box_id = _ig_resumable_container(base, uid, token, auth, path, caption)
+                extra_kw = {"media_type": media_type} if media_type != "REELS" else {}
+                box_id = _ig_resumable_container(base, uid, token, auth, path, caption, **extra_kw)
             except RuntimeError as e:
                 err_l = str(e).lower()
-                if not (job_id and ("processingfailed" in err_l or "(400)" in err_l)):
+                if not ("processingfailed" in err_l or "(400)" in err_l):
                     raise
-                # Resumable upload rejected (400 ProcessingFailedError): retry once via fresh HTTPS tunnel if available
-                from . import remote
-                if not remote._find_cloudflared():
-                    raise
-                lease_key = ig_lease or f"ig:{job_id}:{clip_name or path.name}"
-                new_url = remote.acquire_tunnel(lease_key, timeout_sec=20.0)
-                ig_lease = lease_key
-                if not (new_url.startswith("https://") and remote.tunnel_alive(new_url, timeout_sec=4.0, use_cache=False)):
-                    raise
-                box_id = _via_public_url()
+                if job_id and media_type == "REELS":
+                    from . import remote
+                    if remote._find_cloudflared():
+                        lease_key = ig_lease or f"ig:{job_id}:{clip_name or path.name}"
+                        try:
+                            new_url = remote.acquire_tunnel(lease_key, timeout_sec=20.0)
+                            ig_lease = lease_key
+                            if new_url.startswith("https://") and remote.tunnel_alive(new_url, timeout_sec=4.0, use_cache=False):
+                                box_id = _via_public_url()
+                        except Exception:  # noqa: BLE001
+                            pass
+                if not box_id:
+                    box_id = _compact_resumable(e)
     finally:
+        if compact_path is not None:
+            try:
+                compact_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         if ig_lease:
             from . import remote
             try:
@@ -821,6 +931,25 @@ def instagram_upload(acc, path: Path, caption: str, job_id: str = "", clip_name:
     except Exception:  # noqa: BLE001
         pass
     return pub["id"], link
+
+
+def instagram_upload(acc, path: Path, caption: str, job_id: str = "", clip_name: str = "", cover_name: str = ""):
+    """A Reel. Uses a verified HTTPS signed link (auto-healing expired Cloudflare quick tunnels) and falls back
+    automatically between direct resumable upload (rupload.facebook.com), HTTPS tunnel, and compact temp re-encode."""
+    return _ig_publish_video(acc, path, caption, media_type="REELS",
+                             job_id=job_id, clip_name=clip_name, cover_name=cover_name)
+
+
+def instagram_story_upload(acc, path: Path, job_id: str = "", clip_name: str = "") -> str:
+    """Publish a vertical Story (<= 59s) on Instagram Business via Graph API resumable upload."""
+    story_path, must_unlink = _ig_story_slice(path)
+    try:
+        sid, _ = _ig_publish_video(acc, story_path, "", media_type="STORIES",
+                                   job_id=job_id, clip_name=clip_name)
+        return sid
+    finally:
+        if must_unlink and story_path != path:
+            story_path.unlink(missing_ok=True)
 
 
 def instagram_views(acc, media_id: str):

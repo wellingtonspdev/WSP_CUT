@@ -208,7 +208,104 @@ def _hook_events(hook, dur, y):
     return ev
 
 
-def build_ass(words, start, end, hook, style_name, highlight, hook_y, cap_y) -> str:
+def _series_badge_info(clip: dict) -> tuple[str, str]:
+    """Return (part_label, theme) when clip belongs to a multi-part series; empty strings otherwise."""
+    if not isinstance(clip, dict):
+        return "", ""
+    title_raw = str(clip.get("title") or "").strip()
+    hook_raw = str(clip.get("hook") or "").strip()
+    has_part_tag = bool(re.search(r"\bpart(?:e)?\s*\d+(?:\s*/\s*\d+)?\b", f"{title_raw} {hook_raw}", re.I))
+    is_series = (
+        clip.get("clip_kind") == "series"
+        or bool(clip.get("series_id"))
+        or bool(clip.get("part_index"))
+        or has_part_tag
+    )
+    if not is_series:
+        return "", ""
+    is_pt = str(clip.get("output_lang") or "pt").lower().startswith("pt")
+    if re.search(r"\bpart\s*\d+", f"{title_raw} {hook_raw}", re.I) and not re.search(r"\bparte\b", f"{title_raw} {hook_raw}", re.I):
+        is_pt = False
+    idx = int(clip.get("part_index") or 0)
+    total = int(clip.get("series_total") or 0)
+    if not idx:
+        m = re.search(r"\bpart(?:e)?\s*(\d+)(?:\s*/\s*(\d+))?\b", f"{title_raw} {hook_raw}", re.I)
+        if m:
+            idx = int(m.group(1))
+            if m.group(2) and not total:
+                total = int(m.group(2))
+    if idx:
+        prefix = "PARTE" if is_pt else "PART"
+        part_label = f"{prefix} {idx}/{total}" if total >= idx and total > 1 else f"{prefix} {idx}"
+    else:
+        part_label = ""
+    raw_theme = str(clip.get("series_theme") or clip.get("theme") or title_raw or "").strip()
+    raw_theme = re.sub(r"\(\s*part(?:e)?\s*\d+(?:\s*/\s*\d+)?\s*\)", " ", raw_theme, flags=re.I)
+    raw_theme = re.sub(r"\bpart(?:e)?\s*\d+(?:\s*/\s*\d+)?\b\s*[-:|·—]*\s*", " ", raw_theme, flags=re.I)
+    raw_theme = re.sub(r"\s+", " ", raw_theme).strip(" -:|·—")
+    if not raw_theme and hook_raw and not re.fullmatch(r"part(?:e)?\s*\d+(?:\s*/\s*\d+)?", hook_raw, re.I):
+        raw_theme = hook_raw
+    theme = _clean(raw_theme)
+    if len(theme) > 46:
+        theme = theme[:45].rsplit(" ", 1)[0].rstrip(".,;:-") + "…"
+    return part_label, theme
+
+
+def _series_banner_events(part_label: str, theme: str, dur: float) -> list[str]:
+    """Persistent top safe-zone badge (0 -> dur) keeping series theme + part visible for the whole video."""
+    if dur <= 0.1 or (not part_label and not theme):
+        return []
+    f = _Font.get(HOOK["font"])
+    part_clean = _clean(part_label).upper() if part_label else ""
+    theme_clean = _clean(theme)
+    part_sz, theme_sz = 34, 30
+    max_pill_text_w = 700
+    lines_spec: list[tuple[str, int, str]] = []
+    if part_clean and theme_clean:
+        lines_spec.append((part_clean, part_sz, "00D4FF"))  # bright gold/amber accent in BGR
+        words = theme_clean.split()
+        t_lines = [" ".join(words)]
+        if f.width(t_lines[0], theme_sz) > max_pill_text_w and len(words) > 1:
+            cut = min(range(1, len(words)), key=lambda i: max(f.width(" ".join(words[:i]), theme_sz), f.width(" ".join(words[i:]), theme_sz)))
+            t_lines = [" ".join(words[:cut]), " ".join(words[cut:])]
+        for tl in t_lines[:2]:
+            wid = f.width(tl, theme_sz)
+            sz = max(22, int(theme_sz * max_pill_text_w / wid)) if wid > max_pill_text_w else theme_sz
+            lines_spec.append((tl, sz, "FFFFFF"))
+    elif part_clean:
+        lines_spec.append((part_clean, 38, "00D4FF"))
+    else:
+        wid = f.width(theme_clean, theme_sz)
+        sz = max(22, int(theme_sz * max_pill_text_w / wid)) if wid > max_pill_text_w else theme_sz
+        lines_spec.append((theme_clean, sz, "FFFFFF"))
+
+    line_heights = [f.em(sz) * 1.18 for _, sz, _ in lines_spec]
+    total_h = sum(line_heights)
+    widest = max(f.width(txt, sz) for txt, sz, _ in lines_spec)
+    pad_x, pad_y, rad = 26, 12, 18
+    bw = min(780, widest + 2 * pad_x)
+    bh = total_h + 2 * pad_y
+    center_y = 110.0  # clears top status bar & left/right mobile icons, sits above Hook
+    x0, y0 = (W - bw) / 2, max(54.0, center_y - bh / 2)
+    x1, y1 = x0 + bw, y0 + bh
+    r = min(rad, bh / 2)
+    n = lambda v: f"{v:.0f}"  # noqa: E731
+    box = (f"m {n(x0 + r)} {n(y0)} l {n(x1 - r)} {n(y0)} b {n(x1)} {n(y0)} {n(x1)} {n(y0)} {n(x1)} {n(y0 + r)} "
+           f"l {n(x1)} {n(y1 - r)} b {n(x1)} {n(y1)} {n(x1)} {n(y1)} {n(x1 - r)} {n(y1)} "
+           f"l {n(x0 + r)} {n(y1)} b {n(x0)} {n(y1)} {n(x0)} {n(y1)} {n(x0)} {n(y1 - r)} "
+           f"l {n(x0)} {n(y0 + r)} b {n(x0)} {n(y0)} {n(x0)} {n(y0)} {n(x0 + r)} {n(y0)}")
+    span = f"{_ts(0)},{_ts(dur)}"
+    ev = [f"Dialogue: 5,{span},Series,,0,0,0,,{{\\an7\\pos(0,0)\\c&H160E12&\\1a&H24&\\p1}}{box}{{\\p0}}"]
+    cur_y = y0 + pad_y
+    for (txt, sz, col), lh in zip(lines_spec, line_heights):
+        cy = cur_y + lh / 2 - f.cap_shift(sz)
+        ev.append(f"Dialogue: 6,{span},Series,,0,0,0,,{{\\an5\\pos({W // 2},{cy:.0f})\\fs{sz}\\c&H{col}&}}{txt}")
+        cur_y += lh
+    return ev
+
+
+def build_ass(words, start, end, hook, style_name, highlight, hook_y, cap_y,
+              series_badge: tuple[str, str] | None = None) -> str:
     st = STYLES.get(style_name, STYLES["bounce"])
     words = [dict(w, s=w["s"] - CAPTION_LEAD, e=w["e"] - CAPTION_LEAD) for w in words]
     strong = {_key(h) for h in highlight if _key(h)}
@@ -223,12 +320,15 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Cap,{st['font']},{st['size']},&H00{st['base']},&H00{st['base']},&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,{st['outline']},2,5,0,0,0,1
 Style: Hook,{HOOK['font']},{HOOK['size']},&H00{HOOK['ink']},&H00{HOOK['ink']},&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
+Style: Series,{HOOK['font']},32,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     dur = end - start
     ev = _hook_events(_clean(hook), dur, hook_y)
+    if series_badge:
+        ev.extend(_series_banner_events(series_badge[0], series_badge[1], dur))
     f = _Font.get(st["font"])
     inside = [dict(w, w=_clean(w["w"])) for w in words if w["s"] >= start - 0.05 and w["s"] < end]
     inside = sorted((w for w in inside if w["w"]), key=lambda w: w["s"])
@@ -552,8 +652,10 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
         ass = build_ass(words if clip.get("captions", False) else [], start, end, "", clip.get("style", "clean"),
                         clip.get("highlight_words", []), hook_y, cap_y) if clip.get("captions", False) else ""
     else:
+        series_badge = _series_badge_info(clip)
         ass = build_ass(words if clip.get("captions", True) else [], start, end, clip.get("hook", ""), clip.get("style", "bounce"),
-                        clip.get("highlight_words", []), hook_y, cap_y)
+                        clip.get("highlight_words", []), hook_y, cap_y,
+                        series_badge=series_badge if (series_badge[0] or series_badge[1]) else None)
     # The clip is made in a short work folder and moved into place afterwards. The caption step of ffmpeg cannot
     # open files whose full path is longer than 260 characters on Windows, which a data folder deep inside other
     # folders easily reaches. Inside the work folder every name is short and relative (a drive colon would also

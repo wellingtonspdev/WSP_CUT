@@ -544,8 +544,19 @@ def start_tunnel(timeout_sec: float = 12.0, *, force: bool = False, protocol: st
     return found[0]
 
 
+def _wait_tunnel_dns(url: str, attempts: int = 10) -> bool:
+    """Wait briefly before first probe so Windows DNS client does not negative-cache NXDOMAIN."""
+    time.sleep(2.5)
+    for idx in range(attempts):
+        if tunnel_alive(url, timeout_sec=3.0, use_cache=False):
+            return True
+        if idx + 1 < attempts:
+            time.sleep(1.5)
+    return False
+
+
 def ensure_live_tunnel(timeout_sec: float = 15.0) -> str:
-    """Ensure a reachable HTTPS quick tunnel exists; auto-restart cloudflared (with http2 fallback if QUIC stalls)."""
+    """Ensure a reachable HTTPS quick tunnel exists; auto-restart cloudflared (with http2 fallback if QUIC or DNS stalls)."""
     cur = _active_tunnel_url()
     if cur.startswith("https://") and ".trycloudflare.com" not in cur.lower():
         _persist_public_url(cur)
@@ -558,12 +569,14 @@ def ensure_live_tunnel(timeout_sec: float = 15.0) -> str:
     except RuntimeError:
         # Retry once over TCP/HTTP2 in case UDP/QUIC is blocked or congested (e.g. VPN / strict NAT)
         new_url = start_tunnel(timeout_sec=max(float(timeout_sec), 20.0), force=True, protocol="http2")
-    # Wait briefly for Cloudflare quick-tunnel DNS propagation
-    for _ in range(12):
-        if tunnel_alive(new_url, timeout_sec=3.0, use_cache=False):
-            return new_url
-        time.sleep(1.0)
-    return new_url
+        _wait_tunnel_dns(new_url)
+        return new_url
+    if _wait_tunnel_dns(new_url):
+        return new_url
+    # First quick-tunnel hostname failed DNS propagation: obtain a fresh http2 tunnel URL once
+    retry_url = start_tunnel(timeout_sec=max(float(timeout_sec), 20.0), force=True, protocol="http2")
+    _wait_tunnel_dns(retry_url)
+    return retry_url
 
 
 def acquire_tunnel(lease: str, timeout_sec: float = 15.0) -> str:

@@ -556,7 +556,8 @@ def boost_today(longs: int = 0, shorts: int = 0, reels: int = 0, tiktoks: int = 
     with _lock:
         mine = _mine()
 
-        def _redistribute(plat: str, want_extra: int, is_short: bool, offset_sec: float = 0.0) -> list[tuple[dict, float]]:
+        def _redistribute(plat: str, want_extra: int, is_short: bool, offset_sec: float = 0.0,
+                          max_total_today: int | None = None) -> list[tuple[dict, float]]:
             if want_extra <= 0:
                 return []
             cand = [
@@ -571,7 +572,10 @@ def boost_today(longs: int = 0, shorts: int = 0, reels: int = 0, tiktoks: int = 
                 key=lambda x: x.get("due_at") or 0,
             )
             future = _interleave_by_creator([p for p in cand if _day(p.get("due_at") or 0) != today_str])
-            picked = existing_today + future[:want_extra]
+            add_limit = want_extra
+            if max_total_today is not None:
+                add_limit = max(0, min(want_extra, max_total_today - len(existing_today)))
+            picked = existing_today + future[:add_limit]
             slots = _distribute_slots(start_t + offset_sec, eod, len(picked))
             res = []
             for p, ts in zip(picked, slots):
@@ -581,8 +585,10 @@ def boost_today(longs: int = 0, shorts: int = 0, reels: int = 0, tiktoks: int = 
                 res.append((p, ts))
             return res
 
-        long_res = _redistribute("youtube", int(longs or 0), is_short=False, offset_sec=300.0)
-        short_res = _redistribute("youtube", int(shorts or 0), is_short=True, offset_sec=0.0)
+        yt_budget = max(0, _yt_quota_ceiling() - _yt_posts_spent_today(today_str))
+        long_res = _redistribute("youtube", int(longs or 0), is_short=False, offset_sec=300.0, max_total_today=yt_budget)
+        short_yt_budget = max(0, yt_budget - len(long_res))
+        short_res = _redistribute("youtube", int(shorts or 0), is_short=True, offset_sec=0.0, max_total_today=short_yt_budget)
         short_targets = short_res
 
         ig_want = int(reels if reels > 0 else (shorts if (sync_reels and shorts > 0) else 0))
@@ -1252,14 +1258,47 @@ def _eff_gap(platform: str, creator_gap: int, is_short: bool = True) -> int:
     return platform_gap(platform, g)
 
 
+def _yt_quota_ceiling() -> int:
+    """Safe daily YouTube Data API v3 upload ceiling (~6 uploads/day on default 10,000-unit quota)."""
+    ov = _plat_override("youtube")
+    if "daily_quota_ceiling" in ov and ov["daily_quota_ceiling"] is not None:
+        return max(1, int(ov["daily_quota_ceiling"]))
+    default_q = int(accounts.PLATFORM_PREF_DEFAULTS.get("youtube", {}).get("daily_quota_ceiling", 6))
+    return max(1, default_q)
+
+
+def _yt_next_reset_ts(now_t: float) -> float:
+    """Next 05:05 local time (aligns with YouTube Data API PST midnight quota reset)."""
+    lt = time.localtime(now_t)
+    wake = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 5, 5, 0, 0, 0, -1))
+    if wake <= now_t + 300:
+        lt2 = time.localtime(now_t + 86400)
+        wake = time.mktime((lt2.tm_year, lt2.tm_mon, lt2.tm_mday, 5, 5, 0, 0, 0, -1))
+    return wake
+
+
+def _yt_posts_spent_today(day_str: str | None = None, account_id: str | None = None) -> int:
+    day_target = day_str or _day(time.time())
+    return sum(
+        1 for x in _mine()
+        if x.get("platform") == "youtube"
+        and (account_id is None or x.get("account") == account_id)
+        and x.get("status") in ("posted", "posting")
+        and _day(x.get("posted_at") or x.get("due_at") or 0) == day_target
+    )
+
+
 def _eff_cap(platform: str, creator_cap: int, is_short: bool = True) -> int:
     qcfg = _qcfg()
     ov = _plat_override(platform)
     base = int(ov["daily_cap"]) if "daily_cap" in ov and ov["daily_cap"] is not None else int(creator_cap)
     if is_short and int(qcfg.get("short_daily_cap") or 0) > 0:
         want = int(qcfg["short_daily_cap"])
-        plat_cap = PLATFORM_CAPS.get(platform, 0)
+        plat_cap = _yt_quota_ceiling() if platform == "youtube" else PLATFORM_CAPS.get(platform, 0)
         return min(want, plat_cap) if plat_cap else want
+    if platform == "youtube":
+        yt_cap = _yt_quota_ceiling()
+        return min(base, yt_cap) if base > 0 else yt_cap
     return base
 
 
@@ -1424,6 +1463,23 @@ def _post(p):
             raise RuntimeError("That kind of account is no longer supported.")
         p.update(status="posted", posted_at=time.time(), remote_id=rid, url=url, error=None)
         creators.log(p["creator"], f"Posted to {acc['name']}: {title}")
+        if plat == "instagram" and bool(_plat_merged("instagram").get("auto_stories", True)) and not p.get("skip_story") and not p.get("story_id") and path and path.is_file():
+            now_st = time.time()
+            with _lock:
+                recent_story = any(
+                    x.get("account") == p.get("account")
+                    and (x.get("story_at") or 0) > now_st - 1800
+                    for x in _mine()
+                )
+            if not recent_story:
+                try:
+                    st_id = accounts.instagram_story_upload(acc, path, job_id=job["id"] if fname else "", clip_name=fname)
+                    p["story_id"] = st_id
+                    p["story_at"] = time.time()
+                    p.pop("story_error", None)
+                    creators.log(p["creator"], f"Story reposted on {acc['name']}: {title}")
+                except Exception as st_err:  # noqa: BLE001
+                    p["story_error"] = str(st_err)[-200:]
     except Exception as e:  # noqa: BLE001
         err_msg = str(e)[-300:]
         p["error"] = err_msg
@@ -1441,12 +1497,7 @@ def _post(p):
         elif "quotaexceeded" in err_msg.lower() or "uploadlimitexceeded" in err_msg.lower():
             # YouTube Data API / channel daily quota hit: reschedule for next day 05:05 local (PST midnight reset)
             with _lock:
-                now_t = time.time()
-                lt = time.localtime(now_t)
-                wake = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 5, 5, 0, 0, 0, -1))
-                if wake <= now_t + 300:
-                    lt2 = time.localtime(now_t + 86400)
-                    wake = time.mktime((lt2.tm_year, lt2.tm_mon, lt2.tm_mday, 5, 5, 0, 0, 0, -1))
+                wake = _yt_next_reset_ts(time.time())
                 p.update(status="scheduled", due_at=wake)
                 for other in _mine():
                     if other["account"] == p["account"] and other["status"] == "scheduled" and other["due_at"] < wake:
@@ -1481,32 +1532,28 @@ def _post(p):
 
 
 def preschedule_youtube_ahead(max_uploads: int = 2, min_ahead_hours: float = 4.0,
-                              max_ahead_days: int = 14, daily_quota_ceiling: int = 6) -> dict:
+                              max_ahead_days: int = 14, daily_quota_ceiling: int | None = None) -> dict:
     """Pre-upload future scheduled YouTube posts using YouTube Data API v3 native `status.publishAt`,
     respecting the daily API quota ceiling (~6 uploads/day on default 10,000-unit quota) and series order."""
     from . import brain, covers, gdrive
     now_t = time.time()
     today_str = _day(now_t)
-    max_uploads = max(1, min(6, int(max_uploads or 2)))
+    quota_ceil = int(daily_quota_ceiling) if daily_quota_ceiling is not None else _yt_quota_ceiling()
+    max_uploads = max(1, min(quota_ceil, int(max_uploads or 2)))
     min_due = now_t + max(0.5, float(min_ahead_hours or 4.0)) * 3600.0
     max_due = now_t + max(1.0, float(max_ahead_days or 14)) * 86400.0
 
     # Count YouTube uploads already spent today (posted today OR pre-scheduled today)
-    yt_spent_today = sum(
-        1 for x in _mine()
-        if x.get("platform") == "youtube"
-        and x.get("status") in ("posted", "posting")
-        and _day(x.get("posted_at") or x.get("due_at") or 0) == today_str
-    )
-    remaining_budget = max(0, int(daily_quota_ceiling) - yt_spent_today)
+    yt_spent_today = _yt_posts_spent_today(today_str)
+    remaining_budget = max(0, quota_ceil - yt_spent_today)
     budget = min(max_uploads, remaining_budget)
     if budget <= 0:
         return {
             "uploaded": 0,
             "skipped": 0,
             "quota_used_today": yt_spent_today,
-            "quota_ceiling": daily_quota_ceiling,
-            "message": f"Cota diária segura do YouTube atingida ({yt_spent_today}/{daily_quota_ceiling} uploads hoje).",
+            "quota_ceiling": quota_ceil,
+            "message": f"Cota diária segura do YouTube atingida ({yt_spent_today}/{quota_ceil} uploads hoje).",
             "items": [],
             "errors": [],
         }
@@ -1612,7 +1659,7 @@ def preschedule_youtube_ahead(max_uploads: int = 2, min_ahead_hours: float = 4.0
         "uploaded": uploaded,
         "skipped": skipped,
         "quota_used_today": yt_spent_today + uploaded,
-        "quota_ceiling": daily_quota_ceiling,
+        "quota_ceiling": quota_ceil,
         "items": done_items,
         "errors": errors[:5],
     }
@@ -1740,12 +1787,15 @@ def _run():
                         hit_day_cap = bool(not is_boosted and plat_k != "tiktok" and eff_cap and eff_cap > 0 and day_hits >= eff_cap)
                         hit_long_win = bool(not is_boosted and not is_short and plat_k == "youtube" and _snap_long_window(now_t) > now_t)
                         hit_short_win = bool(not is_boosted and is_short and plat_k == "youtube" and _qcfg().get("yt_prime_windows") and _snap_yt_short_window(now_t) > now_t)
-                        if hit_gap or hit_period or hit_long_cap or hit_day_cap or hit_long_win or hit_short_win:
+                        hit_yt_quota = bool(plat_k == "youtube" and _yt_posts_spent_today(today_str, p.get("account")) >= _yt_quota_ceiling())
+                        if hit_gap or hit_period or hit_long_cap or hit_day_cap or hit_long_win or hit_short_win or hit_yt_quota:
                             nxt = _next_unblock_time(
                                 now_t, last_t, min_safe_gap,
                                 hit_gap, hit_period, hit_long_cap, hit_day_cap, hit_long_win, hit_short_win,
                                 is_short, plat_k,
                             )
+                            if hit_yt_quota:
+                                nxt = max(nxt, _yt_next_reset_ts(now_t))
                             with _lock:
                                 if p["status"] == "scheduled":
                                     p["due_at"] = max(now_t + 60, nxt)

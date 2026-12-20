@@ -157,8 +157,13 @@ def test_instagram_resumable_and_idempotency() -> None:
     with mock.patch.object(accounts.httpx, "post", side_effect=_fake_post), \
          mock.patch.object(accounts.httpx, "get", side_effect=_fake_get):
         bid = accounts._ig_resumable_container(accounts.IG_FB, "123", "tok", {"Authorization": "Bearer tok"}, tmp_mp4, "cap")
-    check("_ig_resumable_container sends Content-Type: application/octet-stream",
-          bid == "box_123" and seen_headers.get("Content-Type") == "application/octet-stream" and seen_headers.get("_body_len") == 4096,
+    check("_ig_resumable_container sends Content-Type, Content-Length and X-Entity-Length",
+          bid == "box_123"
+          and seen_headers.get("Content-Type") == "application/octet-stream"
+          and seen_headers.get("Content-Length") == "4096"
+          and seen_headers.get("X-Entity-Length") == "4096"
+          and seen_headers.get("file_size") == "4096"
+          and seen_headers.get("_body_len") == 4096,
           str(seen_headers))
 
     # 2. instagram_upload falls back to tunnel video_url if resumable fails with 400 ProcessingFailedError
@@ -200,6 +205,73 @@ def test_instagram_resumable_and_idempotency() -> None:
         check("instagram_upload falls back to HTTPS tunnel when resumable returns 400 ProcessingFailedError",
               rid == "pub_999" and "TEST123" in link and calls["resumable"] == 1 and calls["media_url"] == 1,
               f"rid={rid} link={link} calls={calls}")
+
+        # 2b. When tunnel acquisition fails on 400 ProcessingFailedError, fall back to _ig_compact_copy and clean it up
+        compact_mp4 = Path(_TMP) / "ig_compact_tmp.mp4"
+        compact_mp4.write_bytes(b"C" * 1024)
+        resumable_paths = []
+        released = []
+
+        def _compact_or_fail(_base, _uid, _tok, _auth, p_arg, _cap):
+            resumable_paths.append(p_arg)
+            if p_arg == tmp_mp4:
+                raise RuntimeError('Uploading to Instagram failed (400): {"debug_info":{"type":"ProcessingFailedError"}}')
+            return "box_compact_7"
+
+        with ctx.as_user(u.id), \
+             mock.patch.object(accounts, "_ig_resumable_container", side_effect=_compact_or_fail), \
+             mock.patch.object(accounts, "_ig_compact_copy", return_value=compact_mp4), \
+             mock.patch.object(remote, "_find_cloudflared", return_value="cloudflared.exe"), \
+             mock.patch.object(remote, "acquire_tunnel", side_effect=RuntimeError("Não foi possível obter a URL do túnel Cloudflare no momento.")), \
+             mock.patch.object(remote, "release_tunnel", side_effect=lambda l: released.append(l) or True), \
+             mock.patch.object(accounts.httpx, "post", side_effect=_post_pub), \
+             mock.patch.object(accounts.httpx, "get", side_effect=_get_pub):
+            rid_c, _ = accounts.instagram_upload(acc, tmp_mp4, "caption", job_id="job_1", clip_name="reel_test.mp4")
+        check("instagram_upload falls back to compact temp copy when tunnel fails, cleans temp, keeps original",
+              rid_c == "pub_999" and resumable_paths == [tmp_mp4, compact_mp4] and not compact_mp4.exists() and tmp_mp4.is_file(),
+              f"rid_c={rid_c} paths={resumable_paths} compact_exists={compact_mp4.exists()}")
+
+        # 2c. When both tunnel and compact copy are unavailable, original Meta error surfaces instead of Cloudflare error
+        orig_err = ""
+        try:
+            with ctx.as_user(u.id), \
+                 mock.patch.object(accounts, "_ig_resumable_container", side_effect=_fail_resumable), \
+                 mock.patch.object(accounts, "_ig_compact_copy", return_value=None), \
+                 mock.patch.object(remote, "_find_cloudflared", return_value="cloudflared.exe"), \
+                 mock.patch.object(remote, "acquire_tunnel", side_effect=RuntimeError("Não foi possível obter a URL do túnel Cloudflare no momento.")):
+                accounts.instagram_upload(acc, tmp_mp4, "caption", job_id="job_1", clip_name="reel_test.mp4")
+        except RuntimeError as exc:
+            orig_err = str(exc)
+        check("instagram_upload preserves original Meta error when tunnel and compact fallback fail",
+              "ProcessingFailedError" in orig_err and "Cloudflare" not in orig_err,
+              f"orig_err={orig_err!r}")
+
+        # 2d. When public_url fetch fails AND initial resumable returns 400 ProcessingFailedError, also fall back to compact copy
+        compact_mp4_2 = Path(_TMP) / "ig_compact_tmp2.mp4"
+        compact_mp4_2.write_bytes(b"D" * 1024)
+        resumable_paths_2 = []
+
+        def _compact_or_fail_2(_base, _uid, _tok, _auth, p_arg, _cap):
+            resumable_paths_2.append(p_arg)
+            if p_arg == tmp_mp4:
+                raise RuntimeError('Uploading to Instagram failed (400): {"debug_info":{"type":"ProcessingFailedError"}}')
+            return "box_compact_pub"
+
+        def _post_pub_err_then_ok(url, **kw):
+            if url.endswith("/media"):
+                return _Resp(400, {"error": {"code": 2207077, "message": "Cannot download video_url"}})
+            return _post_pub(url, **kw)
+
+        config.PUBLIC_URL = "https://perm.example.com"
+        with ctx.as_user(u.id), \
+             mock.patch.object(accounts, "_ig_resumable_container", side_effect=_compact_or_fail_2), \
+             mock.patch.object(accounts, "_ig_compact_copy", return_value=compact_mp4_2), \
+             mock.patch.object(accounts.httpx, "post", side_effect=_post_pub_err_then_ok), \
+             mock.patch.object(accounts.httpx, "get", side_effect=_get_pub):
+            rid_d, _ = accounts.instagram_upload(acc, tmp_mp4, "caption", job_id="job_1", clip_name="reel_test.mp4")
+        check("instagram_upload falls back to compact copy after public_url + resumable both fail",
+              rid_d == "pub_999" and resumable_paths_2 == [tmp_mp4, compact_mp4_2] and not compact_mp4_2.exists() and tmp_mp4.is_file(),
+              f"rid_d={rid_d} paths={resumable_paths_2}")
     finally:
         config.PUBLIC_URL = orig_pub
 
@@ -234,14 +306,17 @@ def test_instagram_resumable_and_idempotency() -> None:
 
 
 def test_ai_openrouter_rankings_and_deprioritization() -> None:
-    # Dead ernie-5.5:free must no longer appear in OpenRouter free rankings
+    # Dead ernie-5.5:free and muse-ember-1.1:free must no longer appear in OpenRouter free rankings
     for pool_name, pool in (
         ("HEAVY", ai.OPENROUTER_FREE_HEAVY),
         ("FAST", ai.OPENROUTER_FREE_FAST),
         ("VOICE", ai.OPENROUTER_FREE_VOICE),
+        ("VISION", ai.OPENROUTER_FREE_VISION),
+        ("TEXT_ONLY", ai.OPENROUTER_TEXT_ONLY_FREE),
     ):
-        check(f"OPENROUTER_FREE_{pool_name} excludes dead ernie-5.5:free",
-              "baidu/ernie-5.5-flash-preview:free" not in pool, str(pool))
+        for dead in ("baidu/ernie-5.5-flash-preview:free", "meta/muse-ember-1.1:free"):
+            check(f"OPENROUTER_FREE_{pool_name} excludes dead {dead}",
+                  dead not in pool, str(pool))
 
     # Health-aware deprioritization moves failing/404/timeout models behind healthy ones
     ai.save(
@@ -249,14 +324,14 @@ def test_ai_openrouter_rankings_and_deprioritization() -> None:
         [
             "nvidia/nemotron-3.5-super-vl:free",
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-            "meta/muse-ember-1.1:free",
+            "nvidia/nemotron-3.5-lightning:free",
             "openrouter/free",
         ],
         new_key="sk-or-test-key-1234567890",
     )
     cfg = ai._cfg_for("openrouter")
     ai.record_health("openrouter", "nvidia/nemotron-3.5-super-vl:free", False, 15000, error=RuntimeError("Wall-clock timeout (15.0s) exceeded"), cfg=cfg)
-    ai.record_health("openrouter", "meta/muse-ember-1.1:free", False, 50, error=RuntimeError("HTTP 404 model not found"), cfg=cfg)
+    ai.record_health("openrouter", "nvidia/nemotron-3.5-lightning:free", False, 50, error=RuntimeError("HTTP 404 model not found"), cfg=cfg)
     ai.record_health("openrouter", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", True, 1100, cfg=cfg)
     ai.record_health("openrouter", "openrouter/free", True, 1200, cfg=cfg)
 
@@ -264,7 +339,7 @@ def test_ai_openrouter_rankings_and_deprioritization() -> None:
     check("healthy models come BEFORE timeout and 404 models",
           ordered[:2] == ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "openrouter/free"]
           and ordered[2] == "nvidia/nemotron-3.5-super-vl:free"
-          and ordered[3] == "meta/muse-ember-1.1:free",
+          and ordered[3] == "nvidia/nemotron-3.5-lightning:free",
           str(ordered))
 
 
@@ -279,11 +354,28 @@ def test_remote_tunnel_http2_fallback() -> None:
 
     with mock.patch.object(remote, "_active_tunnel_url", return_value=""), \
          mock.patch.object(remote, "start_tunnel", side_effect=_fake_start), \
-         mock.patch.object(remote, "tunnel_alive", return_value=True):
+         mock.patch.object(remote, "tunnel_alive", return_value=True), \
+         mock.patch.object(remote.time, "sleep", return_value=None):
         got = remote.ensure_live_tunnel(timeout_sec=15.0)
     check("ensure_live_tunnel retries with protocol='http2' when default QUIC fails",
           got == "https://http2-ok.trycloudflare.com" and len(calls) == 2 and calls[0][2] == "" and calls[1][2] == "http2",
           f"got={got} calls={calls}")
+
+    # When first quick-tunnel URL fails DNS propagation (tunnel_alive=False), relaunch fresh http2 tunnel
+    dns_calls = []
+
+    def _fake_start_dns(timeout_sec=12.0, *, force=False, protocol=""):
+        dns_calls.append(protocol)
+        return "https://dead-dns-1.trycloudflare.com" if not protocol else "https://live-dns-2.trycloudflare.com"
+
+    with mock.patch.object(remote, "_active_tunnel_url", return_value=""), \
+         mock.patch.object(remote, "start_tunnel", side_effect=_fake_start_dns), \
+         mock.patch.object(remote, "tunnel_alive", side_effect=lambda u, **kw: "live-dns-2" in str(u)), \
+         mock.patch.object(remote.time, "sleep", return_value=None):
+        got2 = remote.ensure_live_tunnel(timeout_sec=15.0)
+    check("ensure_live_tunnel relaunches fresh http2 tunnel when first hostname fails DNS",
+          got2 == "https://live-dns-2.trycloudflare.com" and dns_calls == ["", "http2"],
+          f"got2={got2} dns_calls={dns_calls}")
 
 
 if __name__ == "__main__":

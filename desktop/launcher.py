@@ -178,6 +178,37 @@ def _open_folder(path: Path):
         subprocess.Popen(["xdg-open", str(path)])
 
 
+def _shutdown_runtime(logger: logging.Logger, uv_server, server_thread: threading.Thread, done_flag: threading.Event, lock: threading.Lock) -> bool:
+    """Idempotently shut down tunnel, voice service, HTTP pool, live sessions, and Uvicorn once."""
+    with lock:
+        if done_flag.is_set():
+            return False
+        done_flag.set()
+    logger.info("Shutting down ViceCut...")
+    for fn_import in (
+        ("studio.remote", "stop_tunnel"),
+        ("studio.voice_gateway", "stop_voice_service"),
+        ("studio.net", "close"),
+    ):
+        try:
+            mod = __import__(fn_import[0], fromlist=[fn_import[1]])
+            getattr(mod, fn_import[1])()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        from studio import live
+        for sess in list(live.SESSIONS.values()):
+            try:
+                sess.stop("App closed")
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001
+        pass
+    uv_server.should_exit = True
+    server_thread.join(timeout=5)
+    return True
+
+
 def main() -> int:
     _ensure_project_path()
     parser = argparse.ArgumentParser(description="ViceCut Desktop App")
@@ -263,19 +294,11 @@ def main() -> int:
     if not args.minimized:
         open_app_window(url, force_browser=args.browser)
 
+    shutdown_done = threading.Event()
+    shutdown_lock = threading.Lock()
+
     def _shutdown():
-        logger.info("Shutting down ViceCut...")
-        try:
-            remote.stop_tunnel()
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            from studio import voice_gateway
-            voice_gateway.stop_voice_service()
-        except Exception:  # noqa: BLE001
-            pass
-        uv_server.should_exit = True
-        t.join(timeout=5)
+        _shutdown_runtime(logger, uv_server, t, shutdown_done, shutdown_lock)
 
     if args.no_tray:
         try:
@@ -329,8 +352,7 @@ def main() -> int:
     try:
         icon.run()
     finally:
-        if t.is_alive():
-            _shutdown()
+        _shutdown()
         if mutex and sys.platform == "win32":
             try:
                 ctypes.windll.kernel32.CloseHandle(mutex)
@@ -340,4 +362,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    rc = main()
+    logging.shutdown()
+    os._exit(rc)

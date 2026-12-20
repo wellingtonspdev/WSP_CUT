@@ -122,7 +122,7 @@ class _FairQueue:
 
 _q = _FairQueue()
 _live_q: "queue.Queue" = queue.Queue()       # live short clips never wait behind a long video
-_live_long_q: "queue.Queue" = queue.Queue()  # long 10-20 min live renders run on their own worker
+_live_long_q: "queue.Queue" = queue.Queue()  # long 15-20 min live renders run on their own worker
 _jobs: dict = {}
 _by_user: dict = {}                       # user -> {job id: job}: listing one person's videos never scans everyone's
 _lock = threading.RLock()
@@ -131,7 +131,7 @@ on_clip_ready: list = []   # callbacks (job, clip), run once when a clip first f
 DEFAULTS = {"max_clips": 6, "min_len": 15, "max_len": 60, "style": "bounce", "layout": "split_top",
             "split_ratio": 45, "split_fallback": "crop", "quality": 720,
             "range_start": None, "range_end": None, "captions": True, "output_lang": config.OUTPUT_LANG,
-            "long_mode": "off", "long_min_len": 600, "long_max_len": 1200, "derive_shorts": True, "thumb_mode": "local",
+            "long_mode": "off", "long_min_len": 900, "long_max_len": 1200, "derive_shorts": True, "thumb_mode": "local",
             "series_enabled": False, "series_only": False, "series_part_min": 65, "series_part_max": 88}
 
 
@@ -1072,7 +1072,7 @@ def _apply_long_and_derived(job, words, db, span, lo, game, notes, face=None, au
     long_mode = o.get("long_mode", "off")
     if long_mode == "off":
         return [], 0, None
-    long_min_len = int(o.get("long_min_len", 600))
+    long_min_len = int(o.get("long_min_len", 900))
     long_max_len = int(o.get("long_max_len", 1200))
     out_lang = o.get("output_lang", config.OUTPUT_LANG)
     shift_lo = lo / 16000

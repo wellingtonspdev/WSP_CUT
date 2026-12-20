@@ -325,11 +325,42 @@ def test_http_routes_and_ui() -> None:
     check("UI JavaScript passes node --check", p.returncode == 0, p.stderr[:300])
 
 
+def test_cleanup_zero_clip_live_buffer():
+    now = time.time()
+    with ctx.as_user("u_local"):
+        c = creators.create({
+            "name": "ZeroClipCreator",
+            "channel": "https://www.twitch.tv/zeroclipcreator",
+            "autopost": False,
+            "accounts": [],
+        })
+        empty_live = jobs.create(
+            {"type": "live", "url": c["channel"], "name": "Empty Live"},
+            {},
+            enqueue=False,
+            creator=c["id"],
+            kind="live",
+        )
+        el_dir = Path(empty_live["dir"])
+        (el_dir / "buffer").mkdir(parents=True, exist_ok=True)
+        dead_ts = el_dir / "buffer" / "seg_00001.ts"
+        dead_ts.write_bytes(b"T" * 4096)
+        empty_live["status"] = "done"
+        empty_live["created"] = now - 30 * 3600
+        empty_live["clips"] = []
+        jobs.save(empty_live)
+        bloat_empty = gdrive.cleanup_disk_bloat("u_local", now=now, aggressive=False)
+        check("cleanup_disk_bloat removes raw buffer/*.ts for finished zero-clip live jobs",
+              not dead_ts.exists() and (el_dir / "job.json").is_file() and bloat_empty["raw_removed"] >= 1,
+              str(bloat_empty))
+
+
 if __name__ == "__main__":
     print("=== Storage Tiering, Cleanup & YouTube publishAt Tests ===")
     test_cold_tier_offload_and_hydrate()
     test_tiktok_cache_prune()
     test_youtube_publish_at_and_preschedule()
     test_http_routes_and_ui()
+    test_cleanup_zero_clip_live_buffer()
     print(f"\nResult: {PASS} passed, {FAIL} failed")
     sys.exit(1 if FAIL else 0)

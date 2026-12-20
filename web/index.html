@@ -2875,11 +2875,11 @@ function drawCreatorForm() {
         <label class="f">Longest clip (seconds)<input data-k="max_len" type="number" value="${c.max_len}"></label>
         <label class="f">Clips per video<input data-k="max_clips" type="number" value="${c.max_clips}"></label>
         <label class="f">Minutes of live stream to keep<input data-k="buffer_min" type="number" value="${c.buffer_min}"></label></div></div>
-    <div class="card"><h2>Long YouTube Videos & Sequential Parts</h2><p class="help">Cut 10–20 min horizontal (16:9) videos for YouTube, derive Shorts from them, and optionally chop each one into sequential Part 1, Part 2… clips.</p>
+    <div class="card"><h2>Long YouTube Videos & Sequential Parts</h2><p class="help">Cut 15–20 min horizontal (16:9) videos for YouTube, derive Shorts from them, and optionally chop each one into sequential Part 1, Part 2… clips.</p>
       <div class="fields">
-        <label class="f">Long videos (16:9, YouTube)<select data-k="long_mode">${opts({off:"Off — Shorts only", block:"Continuous blocks / Full missions (5–30 min)", compile:"Best-moments 10–20 min compilation", both:"Both blocks and compilation"}, c.long_mode || "off")}</select></label>
+        <label class="f">Long videos (16:9, YouTube)<select data-k="long_mode">${opts({off:"Off — Shorts only", block:"Continuous blocks / Full missions (5–30 min)", compile:"Best-moments 15–20 min compilation", both:"Both blocks and compilation"}, c.long_mode || "off")}</select></label>
         <label class="f">Thumbnail style<select data-k="thumb_mode">${opts({local:"Fast local (frame + bold text)", ai:"AI-generated (Gemini + fallback)"}, c.thumb_mode || "local")}</select></label>
-        <label class="f">Shortest long video (seconds)<input data-k="long_min_len" type="number" min="300" max="1200" value="${c.long_min_len ?? 600}"></label>
+        <label class="f">Shortest long video (seconds)<input data-k="long_min_len" type="number" min="300" max="1200" value="${c.long_min_len ?? 900}"></label>
         <label class="f">Longest long video (seconds)<input data-k="long_max_len" type="number" min="600" max="1800" value="${c.long_max_len ?? 1200}"></label>
         <label class="sw span"><input type="checkbox" data-k="derive_shorts" ${c.derive_shorts === false ? "" : "checked"}><span>Extract Shorts from long videos<small>Links Shorts inside each long block and extracts extra Shorts when a block has none.</small></span></label>
         <label class="sw span"><input type="checkbox" data-k="long_enabled" ${c.long_enabled ? "checked" : ""}><span>Generate long horizontal videos (YouTube 16:9)<small>Checked separately in longer cycles; posted only to connected YouTube accounts.</small></span></label>
@@ -3095,10 +3095,12 @@ function drawPlatformView(plat) {
         <button class="btn primary sm" type="button" data-act="platcfgsave" data-p="${esc(plat)}">${ic("check")}Salvar ${esc(label)}</button></div>
       <div class="fields">
         <label class="f">Intervalo mínimo entre posts (min)<input type="number" min="10" max="1440" data-pk="gap_min" value="${esc(pref.gap_min ?? (plat === "tiktok" ? 120 : 90))}"></label>
-        <label class="f">Máximo de posts por dia<input type="number" min="0" max="500" data-pk="daily_cap" value="${esc(pref.daily_cap ?? 12)}"></label>
+        <label class="f">Máximo de posts por dia<input type="number" min="0" max="500" data-pk="daily_cap" value="${esc(pref.daily_cap ?? (plat === "youtube" ? 6 : 12))}"></label>
+        ${plat === "youtube" ? `<label class="f">Teto seguro de cota API YT/dia<input type="number" min="1" max="100" data-pk="daily_quota_ceiling" value="${esc(pref.daily_quota_ceiling ?? 6)}"><small class="sub">10.000 unidades padrão Google = ~6 envios/dia</small></label>` : ""}
         <label class="f">Nota mínima para auto-postar (0–100)<input type="number" min="0" max="100" data-pk="min_score" value="${esc(pref.min_score ?? 80)}"></label>
         <label class="f">Privacidade padrão<select data-pk="privacy">${opts({public:"Público", unlisted:"Não listado", private:"Privado"}, pref.privacy || "public")}</select></label>
         ${plat === "tiktok" ? `<label class="f">Modo de publicação TikTok<select data-pk="publish_mode">${opts({browser:"100% Automático Público (Playwright Invisível)", hybrid:"Híbrido (Playwright → Fallback Inbox)", api_inbox:"Apenas API Inbox (Manual)"}, pref.publish_mode || "api_inbox")}</select></label>` : ""}
+        ${plat === "instagram" ? `<label class="sw span"><input type="checkbox" data-pk="auto_stories" ${pref.auto_stories !== false ? "checked" : ""}><span>Repostar Reels publicados automaticamente nos Stories<small>Publica automaticamente um Story (até 59s) logo após cada Reel publicado via API.</small></span></label>` : ""}
         <label class="f span">Hashtags SEO padrão (${esc(label)}, separadas por vírgula)<input data-pk="hashtags" value="${esc(pref.hashtags || "")}" placeholder="GTA6, GTA6Brasil, ViceCity"></label>
         <label class="f span">Chamada para ação (CTA) padrão nos comentários<input data-pk="cta" value="${esc(pref.cta || "")}" placeholder="O que você achou dessa cena? Comenta aí!"></label>
         <label class="f span">Rodapé fixo / Créditos<input data-pk="footer" value="${esc(pref.footer || "")}" placeholder="Cortes de @streamer"></label>

@@ -1781,12 +1781,17 @@ def cleanup_disk_bloat(uid: str, now: float = None, aggressive: bool = False) ->
                             job_dirty = True
 
             # 2. Remove finished raw video/live recording files outside clips/ when all valid clips are done
+            # (finished live captures with zero clips have dead raw buffer segments that can be reclaimed safely)
             valid = [c for c in clips if c.get("status") != "error"]
-            all_done = bool(valid) and all(
-                c.get("status") == "done" and (
-                    bool(c.get("drive")) or (bool(c.get("file")) and (clips_dir / Path(str(c.get("file"))).name).is_file())
+            all_done = (
+                j.get("kind") == "live" and not valid
+            ) or (
+                bool(valid) and all(
+                    c.get("status") == "done" and (
+                        bool(c.get("drive")) or (bool(c.get("file")) and (clips_dir / Path(str(c.get("file"))).name).is_file())
+                    )
+                    for c in valid
                 )
-                for c in valid
             )
             if j_age >= min_age and all_done:
                 for r_root, _dirs, files in os.walk(jdir):
